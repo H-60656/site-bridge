@@ -68,8 +68,8 @@
   deps     OK   依赖完整
   files    OK   项目文件完整
   port     OK   8765 可用
-  ech      OK   ECH 传输可用
-  [server] http://127.0.0.1:8765
+  network  OK   可达 3/3: app-api.pixiv.net, oauth.secure.pixiv.net, i.pximg.net
+  Uvicorn running on http://127.0.0.1:8765
   ```
 
 > `start.bat` 自己的提示文字是英文的：Windows 批处理里写中文在各种系统编码下都会乱码甚至报错，所以英文提示 + 后面的中文说明（**项目导航、环境检查这些都由 Python 输出，中文正常**）。
@@ -190,11 +190,11 @@ python ehviewer/run.py --check  # 同一套 + 6 项 ehviewer 专属（依赖 / C
 python github/run.py --check    # 同一套 + 3 项 github 专属（依赖 / api.github.com 配额 / 搜索是否真在过滤）
 ```
 
-（各入口的 `--check` 查的是同一套环境：Python / 依赖 / 项目文件 / 端口 / 网络 / ECH，其中 `port` 在 `--check` 下只警告不中止——毕竟这条路不监听端口。iwara 入口再追加 3 项：`iwara 依赖`（真 import `curl_cffi`）、`iwara 网络`（真发一次 `GET /videos?limit=1`）、`iwara 登录`（没配 token 就报匿名模式，配了就真刷一次并读用户名）。`asmr_one` 入口追加 4 项：`asmr 依赖`（真 import `curl_cffi`）、`asmr 网络`（真发一次 `GET /api/works?page=1`，要整条「借道 IP 池 + impersonate + ECH」链路通才算过）、`asmr 搜索`（拿两个词横向对照：必定查不到的 `zzzzqqxxnotexist` 必须回 0 条，已知有结果的 `癒し` 必须不是 0 条。守的是「参数到底有没有生效」——本站曾经把不存在的 `/api/search/works` 当搜索端点，任何查询都恒定回同一批 117 条，HTTP 200 形状标准、上一项照样全绿）、`asmr ECH`（真发一次 `/cdn-cgi/trace` 看回显是不是 `sni=encrypted`；`ASMR_BRIDGE_ECH` **默认就开**，所以默认有这一项，写成 `ASMR_BRIDGE_ECH=0` 关掉后才剩 3 项）。`ehviewer` 入口追加 6 项：`ehviewer 依赖`（真 import `curl_cffi` 并检查有没有 `CurlHttpVersion`，HTTP/3 就靠它）、`ehviewer 边缘`（并发探内置的 16 个候选 Cloudflare anycast IP，只建 TCP 不发 TLS，不算站点是否通）、`ehviewer 站点`（真发一次首页 `list_galleries()`；`EH_BRIDGE_HTTP3` 关掉时会提示「取到页面属于侥幸」）、`ehviewer 详情`（从刚取回的列表里挑头两条真取一次详情，确认「页面骨架」判据 `#gn` / `#gdc` / `#gdd` 还认得上游页面——上游对取不到的画廊回的是 HTTP 200 + 一句纯文本，判据一旦失效，真实画廊会被整批误判成存根、全部 404，而列表页走的是另一套解析，证明不了这一点）、`ehviewer 榜单`（真发一次 `GET /popular`，确认热门榜单这个**独立入口**还在、还能解析出画廊——首页好着不代表它还在，上游可能只动这一个入口）、`ehviewer 大图`（串完整条链：列表 → 取一条详情的图片页链接 → 真解一次那个 `/s/` 页面，确认图片直链判据与存根判据仍认得上游页面——判据一旦失效，`/api/eh/proxy` 拿不到直链，真实大图页会整批 502，而列表与详情都还是绿的）。这些都只警告、不中止，因为它们失败只影响该站点自己的接口，入口照样能启动；asmr.one 与 E-Hentai 都没有登录自检，都是纯匿名的。`github` 入口追加 3 项：`github 依赖`（真 import `httpx`，几乎不会红——httpx 就在根清单里）、`github 接口`（真发一次 `GET /rate_limit` 并报配额余额，例如「api.github.com 通，未认证，core 配额 41/60（配 GITHUB_TOKEN 可提到 5000）」；红了通常不是站点挂了，而是**匿名那 60 次/小时用完了**）、`github 搜索`（同样横向对照：必定查不到的 `zzzzqqxxnotexist9999` 必须回 `total_count == 0`、已知有结果的 `requests` 必须不是 0；注意 search 是**另一本配额账**，匿名只有 10 次/小时，所以这一项只发两次请求）。github 也没有登录自检——`GITHUB_TOKEN` 是可选的配额增强，不是门槛。）
+（各入口的 `--check` 查的是同一套通用环境：Python / 依赖 / 项目文件 / 端口，其中 `port` 在 `--check` 下只警告不中止——毕竟这条路不监听端口；网络 / ECH 属于各站点按当前模式追加的自检项（Pixiv 默认出 `network`、开 `PIXIV_ECH=1` 出 `ech`、配 `SITE_PROXY` 出 `proxy`，三者只会出现一条）。iwara 入口再追加 3 项：`iwara 依赖`（真 import `curl_cffi`）、`iwara 网络`（真发一次 `GET /videos?limit=1`）、`iwara 登录`（没配 token 就报匿名模式，配了就真刷一次并读用户名）。`asmr_one` 入口追加 4 项：`asmr 依赖`（真 import `curl_cffi`）、`asmr 网络`（真发一次 `GET /api/works?page=1`，要整条「借道 IP 池 + impersonate + ECH」链路通才算过）、`asmr 搜索`（拿两个词横向对照：必定查不到的 `zzzzqqxxnotexist` 必须回 0 条，已知有结果的 `癒し` 必须不是 0 条。守的是「参数到底有没有生效」——本站曾经把不存在的 `/api/search/works` 当搜索端点，任何查询都恒定回同一批 117 条，HTTP 200 形状标准、上一项照样全绿）、`asmr ECH`（真发一次 `/cdn-cgi/trace` 看回显是不是 `sni=encrypted`；`ASMR_BRIDGE_ECH` **默认就开**，所以默认有这一项，写成 `ASMR_BRIDGE_ECH=0` 关掉后才剩 3 项）。`ehviewer` 入口追加 6 项：`ehviewer 依赖`（真 import `curl_cffi` 并检查有没有 `CurlHttpVersion`，HTTP/3 就靠它）、`ehviewer 边缘`（并发探内置的 16 个候选 Cloudflare anycast IP，只建 TCP 不发 TLS，不算站点是否通）、`ehviewer 站点`（真发一次首页 `list_galleries()`；`EH_BRIDGE_HTTP3` 关掉时会提示「取到页面属于侥幸」）、`ehviewer 详情`（从刚取回的列表里挑头两条真取一次详情，确认「页面骨架」判据 `#gn` / `#gdc` / `#gdd` 还认得上游页面——上游对取不到的画廊回的是 HTTP 200 + 一句纯文本，判据一旦失效，真实画廊会被整批误判成存根、全部 404，而列表页走的是另一套解析，证明不了这一点）、`ehviewer 榜单`（真发一次 `GET /popular`，确认热门榜单这个**独立入口**还在、还能解析出画廊——首页好着不代表它还在，上游可能只动这一个入口）、`ehviewer 大图`（串完整条链：列表 → 取一条详情的图片页链接 → 真解一次那个 `/s/` 页面，确认图片直链判据与存根判据仍认得上游页面——判据一旦失效，`/api/eh/proxy` 拿不到直链，真实大图页会整批 502，而列表与详情都还是绿的）。这些都只警告、不中止，因为它们失败只影响该站点自己的接口，入口照样能启动；asmr.one 与 E-Hentai 都没有登录自检，都是纯匿名的。`github` 入口追加 3 项：`github 依赖`（真 import `httpx`，几乎不会红——httpx 就在根清单里）、`github 接口`（真发一次 `GET /rate_limit` 并报配额余额，例如「api.github.com 通，未认证，core 配额 41/60（配 GITHUB_TOKEN 可提到 5000）」；红了通常不是站点挂了，而是**匿名那 60 次/小时用完了**）、`github 搜索`（同样横向对照：必定查不到的 `zzzzqqxxnotexist9999` 必须回 `total_count == 0`、已知有结果的 `requests` 必须不是 0；注意 search 是**另一本配额账**，匿名只有 10 次/小时，所以这一项只发两次请求）。github 也没有登录自检——`GITHUB_TOKEN` 是可选的配额增强，不是门槛。）
 
 > **为什么有这些通道、各自对付什么**，以及换到别的站点时怎么从头定位，见 **[DIRECT.md](DIRECT.md)**（直连思路）。这里只讲「按现象选哪一条」。
 
-看输出里的 `network` / `ech` 两行：
+看输出里 `network` / `ech` / `proxy` 那一行（按当前配置三者只会出现一条）：
 
 | 你的情况 | 建议 |
 | --- | --- |
@@ -242,13 +242,13 @@ SITE_PROXY=http://127.0.0.1:7890
 
 如果代理软件只监听了 SOCKS 端口，用 HTTP 端口更省事；实在只有 SOCKS，就按上面那条装 `socksio` 再把地址写成 `socks5://127.0.0.1:1080`。
 
-> **现实中会遇到的情况**：如果 `ech` 报 `ECH 直连失败: EchConnectError`，同时 `network` 也 `WARN`，说明当前网络对 Pixiv 的封锁同时覆盖了「加密 SNI（ECH 外层域名）」「普通 SNI」和「无 SNI 直连」三条路，此时**只有代理能通**。这是网络环境问题，不是软件坏了。
+> **现实中会遇到的情况**：在有些网络里三条免代理通道（「加密 SNI（ECH 外层域名）」「普通 SNI」「无 SNI 直连」）会被同时封死，此时无论自检显示的是 `ech`（开 `PIXIV_ECH=1`）还是 `network`（默认模式），那一条都会报失败 / `WARN`，**只有代理能通**。这是网络环境问题，不是软件坏了。（`network` / `ech` / `proxy` 自检一次只显示一条，想分别确认三条路得切换配置重跑。）
 >
 > 实测样例（某校园网）：`cloudflare-ech.com`（ECH 外层名）与 `cloudflare-dns.com` 的 TLS 握手被直接重置，Pixiv 的三个域名带 SNI 也一律被重置，无 SNI 直连 API 返回 `403 Forbidden` —— 三条免代理通道全断，只能走代理。
 >
 > **2026-10 新增实测（家宽）**：ECH 也可能被**定向阻断**——`ech` 报 `ECH 直连失败: ... SSL_get_error=5`，而同一时间不带 ECH 扩展的握手一切正常。这种封锁只看 ClientHello 里有没有 ECH 扩展，换 IP、换外层域名、换 ECH 配置都没用，客户端无法绕过，只能换网络或走代理。自检会直接把这个结论打在 `ech` 那一行后面。
 >
-> **⚠️ 分清是哪一段的问题**：上面这些 `ech` / `network` / `SSL_get_error=5` / `getaddrinfo failed` 报错，都只说明**你这台机器到 Pixiv 这条链路（本地网络 / 运营商 / DNS）**不通，**不代表服务端有问题**——Pixiv 与 Cloudflare 的 ECH 支持一直是正常的，同一份程序换个网络或换台服务器就能直连，同一台机器也可能时通时断（同一个 IP 几分钟前 200、几分钟后全部被重置）。判断口诀：**换网络/换机器就能消失的是本地问题；换到哪都一样、且只影响某本书或某个接口的，才是服务端问题**（例如上游 404 = 作品被隐藏/下架）。页面打不开、连接被拒一类才是「浏览器 → 本服务」这一段，与 ECH 无关，查 `HOST`/`PORT`/防火墙。详见 README「怎么区分本地网络问题和服务端问题」。
+> **⚠️ 分清是哪一段的问题**：上面这些 `ech` / `network` / `SSL_get_error=5` / `getaddrinfo failed` 报错，都只说明**你这台机器到 Pixiv 这条链路（本地网络 / 运营商 / DNS）**不通，**不代表服务端有问题**——Pixiv 与 Cloudflare 的 ECH 支持一直是正常的，同一份程序换个网络或换台服务器就能直连，同一台机器也可能时通时断（同一个 IP 几分钟前 200、几分钟后全部被重置）。判断口诀：**换网络/换机器就能消失的是本地问题；换到哪都一样、且只影响某本书或某个接口的，才是服务端问题**（例如上游 404 = 作品被隐藏/下架）。页面打不开、连接被拒一类才是「浏览器 → 本服务」这一段，与 ECH 无关，查 `SITE_BRIDGE_HOST` / `SITE_BRIDGE_PORT`（或 `--host` / `--port`）和防火墙。详见 README「怎么区分本地网络问题和服务端问题」。
 
 ---
 
@@ -285,7 +285,7 @@ SITE_PROXY=http://127.0.0.1:7890
 - 给别的程序调用，例如：
 
   ```sh
-  curl "http://127.0.0.1:8765/api/illust/detail?illust_id=123456"
+  curl "http://127.0.0.1:8765/api/illust/123456"
   ```
 
 - 完整接口清单见 `README.md`。
@@ -331,11 +331,11 @@ python scripts/make_share_packages.py --list   # 看看有哪几个
 | ehviewer 取到页面但图片代转失败 | 大图在 `*.hath.network` 的 H@H 节点上，节点会失效且端口随机。默认会重新解析 `/s/` 页换节点重试 `EH_BRIDGE_IMAGE_ATTEMPTS`（默认 4）次；老是失败就调大这个值再试 |
 | iwara 入口报缺 `curl_cffi` | 依赖没装上。手动补一次：`pip install -r iwara/requirements.txt`。Termux 上先看 `python3 -V`：**3.13 及以上**能拿到官方安卓轮子（`android_24_arm64_v8a`），装的是现成轮子；**3.12 及以下**没有对应轮子，会退回源码编译（要 Rust + C 工具链），那才是真的装不动——先把 Python 升到 3.13+ 再装，比补底层库管用 |
 | iwara 接口返回 `cloudflare_challenge` | 站点把本机 IP 或 TLS 指纹拦了：换个网络/出口 IP 重试，或确认装的是真正的 `curl_cffi`（不要用别的 HTTP 库顶替） |
-| iwara 视频能解析出直链但播不动 | 该视频某个 CDN 花名主机（或种子 IP）在本机不通。`/api/iwara/resolve` 默认会逐个源探测并返回能用的那个（`chosen`）；`chosen` 为 `null` 时看 `probe_error` 里已尝试过哪些主机 |
+| iwara 视频能解析出直链但播不动 | 该视频某个 CDN 花名主机（或种子 IP）在本机不通。`/api/iwara/resolve/{video_id}` 默认会逐个源探测并返回能用的那个（`chosen`）；`chosen` 为 `null` 时看 `probe_error` 里已尝试过哪些主机 |
 | iwara 全部接口都说「没有可用的候选地址」 | 内置的种子 IP（`iwara/client.py` 的 `SEED_HOSTS` / `SEED_IPS`）在这个网络里全不通，而 DoH 又只给了污染答案。换网络，或把实测可用的 iwara 边缘 IP 补进那张表 |
 | `files` 检查项说缺文件 | 这个检查分两处：框架根要 `requirements.txt`，站点目录要自己的 `run.py`（`pixiv/run.py` 或 `iwara/run.py`）。阅读器页面在 `novel/web/index.html`，由扩展提供，不在清单里 |
 | 网页打得开但列表空白 | 看启动窗口里的报错；多半是网络被阻断（见第 4 节）。iwara 视频页面（`/iwara`）列表空白时同理，另外它的封面图要走 `/api/iwara/image` 代转，连不上 iwara 图片主机时也会是空白 |
-| 设置里保存配置提示「写入失败」 | 先看提示里写的**文件路径和系统原因**：`data\settings.json` 被别的程序占着或带了只读属性（编辑器/同步盘/杀软）最常见，服务会自动摘只读位、重试、再退回直接覆盖写，一般会自动好；仍失败就关掉占用它的程序，或直接删掉该文件（会退回默认值）。**安卓上还要看数据目录是不是在项目外**：`SITE_DATA_DIR`/`PIXIV_*_FILE` 指到 `/sdcard/...` 会被自动收回项目里的 `data/`（启动日志和设置页会逐条提示）；项目本身也别放在 `/sdcard` 下，放到 Termux 家目录（`~/site-bridge`）最稳 |
+| 设置里保存配置提示「写入失败」 | 先看提示里写的**文件路径和系统原因**：`data\settings.json` 被别的程序占着或带了只读属性（编辑器/同步盘/杀软）最常见，服务会自动摘只读位、重试、再退回直接覆盖写，一般会自动好；仍失败就关掉占用它的程序，或直接删掉该文件（会退回默认值）。**安卓上还要看数据目录是不是在项目外**：`SITE_DATA_DIR` / `SITE_*_FILE`（`SITE_TOKEN_FILE`、`SITE_HISTORY_FILE`、`SITE_DOWNLOADS_FILE`、`SITE_BOOKMARKS_FILE`、`SITE_CONFIG_FILE`）指到 `/sdcard/...` 会被自动收回项目里的 `data/`（启动日志和设置页会逐条提示）；项目本身也别放在 `/sdcard` 下，放到 Termux 家目录（`~/site-bridge`）最稳 |
 | 保存配置报 `500`，提示里带 `AttributeError: … has no attribute 'model_dump'` | 用的是旧版代码（Termux 装的是 pydantic 1.x，没有 `model_dump`）。换成最新版的 `site_bridge/`（里面有 `compat.py`，两个 pydantic 大版本都认）后重跑 `sh start.sh` |
 
 ---

@@ -12,6 +12,12 @@
 
 新增一个接口项目 = 写 ``<site>/app.py`` + ``<site>/run.py``，再在这里补一条
 ``SiteInfo``（新增扩展同理补 ``ExtensionInfo``）—— 上面三处工具就都跟上了。
+
+另有 ``TOOL_PROJECTS``：登记「工具型子项目」（自带上游与构建脚本、不参与框架
+运行时的项目，例如 ``hiwara/``）。它与 ``SITES`` 刻意分开，见该段注释。
+``EXTERNAL_PROJECTS`` 登记「自己的 git 与远端的独立仓库」（本仓库不跟踪它），
+``INFRA_DIRS`` + ``dir_owners()`` 兜住剩下的基础设施目录 —— 三者合起来让
+``check_boundary.py`` 能断言「根目录里每个目录都有归属」，不会再有来路不明的目录。
 """
 
 from __future__ import annotations
@@ -238,6 +244,14 @@ GITHUB_ROUTE_PATHS = frozenset(
 
 #: 「站点名 → 该站点自己的路由」：路由隔离检查按这张表逐个站点比对，
 #: 加站点时只要在这里补一条（不写死某个站点名）。
+#:
+#: 为什么**没有 pixiv**：这里是「站点自有路由**全集**」，用来抓「多挂了一条 /
+#: 少挂了一条」的漏挂与串台。pixiv 有 54 条自有路由（含 ``/img`` 与
+#: ``/img/{path:path}`` 这种带路径参数的通配路由），逐条抄一遍的维护成本高、
+#: 手抄出错反而会制造假警报，所以 pixiv 只受「站点之间的路由不许相交」这条
+#: 间接约束（见 ``check_boundary.check_apps`` 的 ``shared`` 判定）。
+#: 四个前缀式站点（iwara / asmr_one / ehviewer / github）路由少、都挂在
+#: ``/api/<前缀>/`` 之下，抄全集的性价比高，因此都登记了。
 SITE_ROUTE_PATHS = {
     "iwara": IWARA_ROUTE_PATHS,
     "asmr_one": ASM_ROUTE_PATHS,
@@ -255,3 +269,149 @@ ENTRY_POINTS = tuple(site.entry for site in SITES)
 FORBIDDEN_ENTRIES = tuple(
     f"{ext.name}/run.py" for ext in EXTENSIONS
 ) + ("run.py",)  # 根目录不再有入口
+
+
+# --------------------------------------------------------------------------- #
+# 工具型子项目
+# --------------------------------------------------------------------------- #
+# 这些项目**不是**接口项目：没有 ``run.py``、不 import 框架、不挂任何路由，
+# 也不进分享包。放在这里只是为了「项目根下有哪些子项目」有唯一一份登记，
+# 免得下一个读代码的人在根目录看见 ``hiwara/`` 却不知道它从哪来、怎么更新。
+#
+# 刻意用独立的数据结构而不是往 ``SITES`` 里塞：``make_share_packages.py``
+# 与 ``tests/test_packaging.py`` 都断言「分享包数 == len(SITES) + 4」，
+# 把一个工具项目混进 SITES 会直接炸掉那条断言。
+
+
+@dataclass(frozen=True)
+class ToolProjectInfo:
+    """一个工具型子项目（自带构建脚本，不参与框架运行时）。"""
+
+    name: str                      # 项目根下的目录名
+    title: str                     # 人类可读的名字
+    summary: str                   # 一句话说明它是什么
+    upstream: str = ""             # 上游仓库（空表示本项目自己维护）
+    sync_script: str = ""          # 同步脚本（相对项目根，空表示没有）
+    build_script: str = ""         # 构建脚本（相对项目根，空表示没有）
+    doc: str = ""                  # 补充说明（相对项目根）
+
+    @property
+    def path(self) -> Path:
+        return PROJECT_ROOT / self.name
+
+
+#: 工具型子项目：同级、互不挂载、不被框架认识。
+TOOL_PROJECTS = (
+    ToolProjectInfo(
+        name="hiwara",
+        title="Hiwara（Android 客户端）",
+        summary=(
+            "上游 shanmaomaoymmm/hiwara 的 Tauri 客户端，改造成在本机网络环境下"
+            "能直连 iwara.tv 的完全自治 APK（DoT 解析 + GitHub 边缘主机快照 + 代理探测"
+            " + 本地视频转发）。"
+        ),
+        upstream="https://github.com/shanmaomaoymmm/hiwara",
+        sync_script="hiwara/sync_upstream.py",
+        build_script="hiwara/build_android.ps1",
+        doc="hiwara/README-site-bridge.md",
+    ),
+)
+
+TOOL_PROJECTS_BY_NAME = {item.name: item for item in TOOL_PROJECTS}
+
+
+# --------------------------------------------------------------------------- #
+# 外部仓库
+# --------------------------------------------------------------------------- #
+# 有自己的 ``.git`` 与远端、被本仓库 ``.gitignore`` 排除的**独立仓库**。
+# 它们不能被当成普通子目录跟踪（没有 ``.gitmodules`` 的话就是一个半吊子
+# submodule：既不会跟着 clone，也不会跟着更新）。登记在这里只为两件事：
+# 「根目录每个目录都有归属」有唯一一份清单，以及文档里能指向它的远端。
+
+
+@dataclass(frozen=True)
+class ExternalProjectInfo:
+    """一个独立仓库（同级目录，自己的 git 与远端，本仓库不跟踪它）。"""
+
+    name: str                      # 项目根下的目录名
+    title: str                     # 人类可读的名字
+    summary: str                   # 一句话说明它是什么
+    upstream: str = ""             # 它的远端仓库
+    consumed_by: str = ""          # 谁在用它的产物（本仓库内的目录名）
+
+
+#: 独立仓库：同级、不被本仓库跟踪、由它自己的仓库单独发布。
+EXTERNAL_PROJECTS = (
+    ExternalProjectInfo(
+        name="hiwara-endpoints",
+        title="hiwara-endpoints（边缘主机快照）",
+        summary=(
+            "GitHub Actions 定时扫 iwara 视频、抽出边缘主机（花名 CDN）、解析并逐台验活，"
+            "发布成 endpoints.json；另有一个 Cloudflare Worker 定时触发 workflow_dispatch "
+            "兜底 GitHub 自带的 cron。"
+        ),
+        upstream="https://github.com/H-60656/hiwara-endpoints",
+        consumed_by="hiwara",
+    ),
+)
+
+EXTERNAL_PROJECTS_BY_NAME = {item.name: item for item in EXTERNAL_PROJECTS}
+
+
+# --------------------------------------------------------------------------- #
+# 项目根的目录归属
+# --------------------------------------------------------------------------- #
+# `check_boundary.py` 的 `check_projects` 用这张表判定「根目录下一个目录该归谁」。
+# 只做一件事：**根目录里出现一个没登记过的目录就报错**。这是为了防止再出现
+# 「某天根目录多了个 hiwara/ ，谁都不知道它是接口项目还是工具项目，能不能删」。
+#
+# 新增一个目录时，先想清楚它属于哪一类：
+#   1. 接口项目          → 往 SITES 补一条 SiteInfo（自动进三类工具）
+#   2. 扩展              → 往 EXTENSIONS 补一条 ExtensionInfo
+#   3. 工具型子项目      → 往 TOOL_PROJECTS 补一条 ToolProjectInfo
+#   4. 独立仓库          → 往 EXTERNAL_PROJECTS 补一条 ExternalProjectInfo
+#   5. 基础设施（下面）  → 确实既不是项目也不是上面四类的，才加进 INFRA_DIRS，
+#                          并在注释里写清它是什么、谁在用
+#
+# 校验方向要分清：
+#   * 根下**存在的目录必须有归属** —— 这条对所有类别都成立；
+#   * 反过来「登记的目录必须存在」只对 SITES / EXTENSIONS 成立（分享包里
+#     只会有 site_bridge/ + 一个站点目录，但站点目录本身一定得在）。工具型
+#     子项目与独立仓库是「可能不在」的：分享包里没有，只想跑接口服务的人
+#     也可能不拉，所以它们缺席不算错。
+
+#: 根目录下的基础设施目录：「不是项目，但根下得有」。
+INFRA_DIRS = {
+    "site_bridge": "框架包本身（不是站点，也不是扩展）",
+    "tests": "单元测试（不属于任何单个项目，跨项目断言边界与打包）",
+    "scripts": "构建侧工具（check_boundary / make_share_packages / sites），不是包",
+    "docs": "文档与实施计划记录，不影响运行",
+    "examples": "调用示例（被拷进每个接口分享包，所以不归任何单个站点）",
+    "data": "个人数据目录（运行时生成，.gitignore 排除）",
+    "openssl-libs": "OpenSSL 4.x 动态库，按平台-架构分目录；经 SITE_ASSETS 归属 pixiv",
+    "_scratch": "本机临时目录：hiwara 工具链与探针缓存（.gitignore 排除，见其中说明）",
+    "_tmp_tests": "测试专用临时根（系统 TEMP 不可写的环境用，.gitignore 排除）",
+}
+
+#: 以 ``.`` 开头或在这里列出的目录不算「根目录项目」，一律跳过。
+#:
+#: ``dist/`` 是 ``make_share_packages.py`` 的产物（.gitignore 里也排除），
+#: 它随生成而有无，不该被当成需要登记的目录。
+SKIP_DIRS = frozenset({"__pycache__", "node_modules", "venv", "dist"})
+
+
+def dir_owners() -> dict:
+    """根目录目录名 → 它属于哪一类（供 ``check_projects`` 使用）。"""
+    owners = {}
+    for site in SITES:
+        owners[site.directory] = f"接口项目（SITES 里的 {site.name}）"
+    for ext in EXTENSIONS:
+        owners[ext.name] = f"扩展（EXTENSIONS 里的 {ext.name}，宿于 {ext.host}）"
+    for tool in TOOL_PROJECTS:
+        owners[tool.name] = f"工具型子项目（TOOL_PROJECTS 里的 {tool.name}）"
+    for external in EXTERNAL_PROJECTS:
+        owners[external.name] = f"独立仓库（EXTERNAL_PROJECTS 里的 {external.name}）"
+    for name, reason in INFRA_DIRS.items():
+        owners.setdefault(name, f"基础设施（INFRA_DIRS：{reason}）")
+    return owners
+

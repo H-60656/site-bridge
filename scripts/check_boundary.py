@@ -3,7 +3,7 @@
 
 用法：python scripts/check_boundary.py
 
-检查四件事：
+检查五件事：
 
 1. 依赖方向：``site_bridge/`` 里不出现任何站点/扩展的名字；各接口项目互不
    依赖；扩展只允许依赖框架、自己与它的宿主站点；
@@ -12,7 +12,10 @@
 3. 注册表与运行时一致：``scripts/sites.py`` 里记的站点名/目录/标题/必需文件，
    与 ``<site>/app.py`` 里那份 ``SITE`` 对得上；
 4. 路由隔离：每个站点各自只比框架外壳多出自己那部分（没有互相串台），
-   每个扩展挂上去后**恰好**多出它声明的那几条路由。
+   每个扩展挂上去后**恰好**多出它声明的那几条路由；
+5. 根目录归属：根目录下每个目录都能在 ``scripts/sites.py`` 里找到归属
+   （接口项目 / 扩展 / 工具型子项目 / 独立仓库 / 基础设施）。这条是为了
+   防止「根目录又冒出一个谁都不认识的目录」，也是把新子项目纳入整理的入口。
 
 站点清单不写死在这里，全部来自 ``scripts/sites.py``（唯一事实来源）。
 """
@@ -33,7 +36,9 @@ from sites import (
     SITE_ROUTE_PATHS,
     SITES,
     SITES_BY_NAME,
+    SKIP_DIRS,
     SUB_PACKAGES,
+    dir_owners,
 )
 
 # 本仓库顶层可见的包/模块名，其余顶层 import 一律当作第三方库放过。
@@ -118,6 +123,65 @@ def check_layout(errors):
         entry = ext.path / EXTENSION_FILENAME
         if not entry.is_file():
             errors.append(f"扩展包缺少扩展入口：{ext.entry}")
+
+
+def check_projects(errors):
+    """根目录归属：根下每个目录都得说清它是哪一类。
+
+    两个方向都查：
+
+    * 根下**存在的目录必须有归属**（接口项目 / 扩展 / 工具型子项目 / 独立仓库 /
+      基础设施）。分享包里常常只有 ``site_bridge/`` 加一个站点目录，但那些目录
+      同样都登记过，所以这条对残缺布局一样成立。
+    * 登记成**接口项目 / 扩展**的目录必须真的存在 —— 分享包里这两个也一定在。
+      工具型子项目与独立仓库反过来是「可能不在」的（分享包里没有，只想跑接口
+      服务的人也可能不拉），它们缺席不算错。
+
+    这条检查的价值不在今天，而在下次：根目录一旦冒出一个没登记的目录，
+    这里会直接报错并列出四个登记处，不会再有「这个 hiwara/ 是哪来的、
+    能不能删、算不算接口项目」这种要靠翻提交记录才能回答的问题。
+    """
+    owners = dir_owners()
+    found = []
+    present = []
+    for path in sorted(PROJECT_ROOT.iterdir()):
+        if not path.is_dir():
+            continue
+        name = path.name
+        if name.startswith(".") or name in SKIP_DIRS:
+            continue
+        present.append(name)
+        if name not in owners:
+            found.append(
+                f"根目录的 {name}/ 没有归属：它既不在 SITES / EXTENSIONS / "
+                f"TOOL_PROJECTS / EXTERNAL_PROJECTS 里，也不在 INFRA_DIRS 里。"
+                f"选一个登记处补上（scripts/sites.py），或确认它是临时产物该删掉"
+            )
+
+    # 反向核对也有用：登记成「接口项目 / 扩展」的目录必须真的存在，否则
+    # 说明注册表里留着一条幽灵条目 —— 三处构建工具都会跟着它出错。
+    for site in SITES:
+        if not site.path.is_dir():
+            found.append(
+                f"SITES 里登记的接口项目 {site.name}（{site.directory}/）"
+                f"在项目根下不存在"
+            )
+    for ext in EXTENSIONS:
+        if not ext.path.is_dir():
+            found.append(
+                f"EXTENSIONS 里登记的扩展 {ext.name}（{ext.name}/）"
+                f"在项目根下不存在"
+            )
+
+    errors.extend(found)
+    if not found and present:
+        # 一份给人和给 CI 读的现状清单：根下每类各有几个。
+        kinds = {}
+        for name in present:
+            label = owners[name].split("（")[0]
+            kinds[label] = kinds.get(label, 0) + 1
+        summary = "、".join(f"{k} {v}" for k, v in sorted(kinds.items()))
+        print(f"根目录 {len(present)} 个目录都有归属：{summary}")
 
 
 # 路由取法要兼容两种 FastAPI 形态：新版本 include_router() 不再把子路由摊平进
@@ -285,6 +349,9 @@ def main():
     errors = []
     check_imports(errors)
     check_layout(errors)
+    # 放在 check_apps 之前：探针要起子进程，根目录归属有问题时先报出来，
+    # 免得被后面一屏探针输出淹没。
+    check_projects(errors)
     check_apps(errors)
     for line in errors:
         print(f"[FAIL] {line}")

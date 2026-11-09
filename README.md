@@ -5,7 +5,7 @@
 IP 池与直连模式。
 
 最初只有 Pixiv（所以历史上的包名、环境变量都带 `pixiv` 字样），现在已经是一个
-**多站点网关**：Pixiv、iwara.tv、asmr.one、E-Hentai、GitHub 五个接口项目各占一个端口、
+**多站点网关**：Pixiv、iwara.tv、asmr.one、E-Hentai、GitHub 五个接口项目**共用一个默认端口 8765**（同一时刻只启动其中一个，由项目导航挑选）、
 各有一套自己的路由前缀，互不干扰；框架只负责启动、配置、自检、导航与扩展机制。
 
 Pixiv 这一站点仍然是做得最完整的一个，它基于
@@ -13,20 +13,34 @@ Pixiv 这一站点仍然是做得最完整的一个，它基于
 Pixiv 官方 App API（`app-api.pixiv.net`）调用方式（请求签名、OAuth 认证、全部端点）用 Python 重新实现。
 
 > 项目分三层：**`site_bridge/`**（**框架**：启动、配置、环境自检、扩展机制、导航页与 `/api/health`；不含任何站点知识）、**`pixiv/`**、**`iwara/`**、**`asmr_one/`**、**`ehviewer/`** 与 **`github/`**（五个**同级的接口项目**，各有一个同构的 `run.py` 入口：分别提供 Pixiv 接口、iwara.tv 接口、asmr.one 接口、E-Hentai 接口、GitHub 接口）、**`novel/`** 与 **`iwara_web/`**（两个**扩展**：小说阅读器与 iwara 视频页面，没有自己的入口，把目录名写进配置就挂到对应站点上）。**新增一个站点** = 建一个与它们同级的目录（`app.py` 里按 `Site` 契约给出站点信息、自带检查（与可选的登录校验），`run.py` 只做三件事：`bootstrap()` → `from <站点>.app import SITE` → `site_bridge.cli.main(site=SITE)`），框架一行都不用改；详见「附属项目（扩展）」与「新增一个接口项目」。
+>
+> 另有一个**工具型子项目 `hiwara/`**：上游 [shanmaomaoymmm/hiwara](https://github.com/shanmaomaoymmm/hiwara) 的 Tauri Android 客户端，改造成本机网络下能直连 iwara.tv 的**完全自治 APK**。它**不是**接口项目 —— 没有 `run.py`、不 import 框架、不挂任何路由、不进分享包（登记在 `scripts/sites.py` 的 `TOOL_PROJECTS` 里，源码已入库，470 个文件 / 13.8 MB）。改动以补丁形式记录（`hiwara/hiwara-upstream.patch`），跟版用 `python hiwara/sync_upstream.py`，打包用 `hiwara/build_android.ps1`。设计稿目录 `hiwara/edit/`（55 个 `.ai` / `.psd`，56.7 MB）刻意不入库 —— 它与上游原样一致、补丁不涉及、代码不引用，要用时重取即可；其余整理细节见 [`docs/hiwara-fold-in.md`](docs/hiwara-fold-in.md)。
+>
+> 它配套一个**独立公开仓库** [`hiwara-endpoints`](https://github.com/H-60656/hiwara-endpoints)：GitHub Actions 定时在境外扫 iwara 视频、抽出用到的边缘主机（花名 CDN）、解析并逐台验活，发布成 `endpoints.json`（每小时两轮 cron；GitHub 自带调度常不准时，故另有 `cron/cloudflare/` Worker 定时触发 `workflow_dispatch` 兜底）。App 启动时拉下来灌进 DNS 缓存，省掉逐台现查 DoT。那个仓库有自己的 `.git`，因此被本仓库 `.gitignore` 排除。
+
+## 目录
+
+- [特性](#特性) · [原理](#原理) · [快速开始](#快速开始) · [项目结构](#项目结构)
+- [配置（环境变量 / .env）](#配置环境变量--env) · [附属项目（扩展）](#附属项目扩展) · [新增一个接口项目](#新增一个接口项目) · [Web 页面（小说阅读器）](#web-页面小说阅读器)
+- [接口清单](#接口清单) · [调用示例](#调用示例) · [分页说明](#分页说明) · [图片代理](#图片代理) · [断点续传（HTTP Range）](#断点续传http-range) · [错误处理](#错误处理)
+- [开发自检（测试与边界检查）](#开发自检测试与边界检查) · [打包与移植（换机 / 离线部署）](#打包与移植换机--离线部署) · [部署](#部署) · [合规与免责](#合规与免责) · [致谢与许可](#致谢与许可)
+
+配套文档：[`INSTALL.md`](INSTALL.md) 傻瓜版安装配置（Windows / Termux）、[`DIRECT.md`](DIRECT.md) 直连方法论（DNS / IP / TLS / 应用四层怎么定位）、[`docs/`](docs/README.md) 架构与实施计划记录。
+
 
 ## 特性
 
 - **免代理直连（双模式）**：默认标准 HTTPS 直连；可开启 SNI 绕过直连（复刻 PixEz：关闭 TLS SNI + 硬编码官方 IP 池），适配 DNS 污染 / SNI 阻断型网络
 - **自动认证**：自动刷新 access token（Pixiv 的 refresh token 会轮换，刷新后自动持久化到 `tokens.json`）
-- **完整接口**：插画详情/排行/推荐/搜索/相关推荐、用户/收藏/关注、小说、动图元数据、评论、Spotlight 等 55 个端点
+- **完整接口**：插画详情/排行/推荐/搜索/相关推荐、用户/收藏/关注、小说、动图元数据、评论、Spotlight 等（Pixiv 站自有 54 条路由，逐条见「接口清单」）
 - **图片代理**：`i.pximg.net` 有 Referer 防盗链，服务内置图片代理，前端/脚本可直接引用直链
-- **统一分页**：所有列表接口返回 `next_url`，任意接口可传 `next_url` 继续翻页
+- **分页**：pixiv 用 `next_url` 游标（`/api/next`），其余四站用各自上游的 `page` / `cursor`；详见「分页说明」
 - **内置限流**：令牌桶限流，避免触发 Pixiv 风控（默认 100 请求/分钟，可配置）
 - **启动前自动检查环境**：检查 Python 版本 / 依赖 / 网络连通性 / 端口，依赖缺失时自动安装
 - **可选的小说阅读器**（扩展 `novel/`，在配置里写 `SITE_BRIDGE_EXTENSIONS=novel` 启用）：浏览器打开 `http://127.0.0.1:8765/novel` 即可搜作品/搜作者、看榜单/推荐/关注/追更/收藏、进作者主页关注或取关、连续阅读、正文插图内联显示（多来源兜底取图）、导出 EPUB（一本书一个文件，含插图与目录；零依赖单文件页面，已做移动端适配，手机浏览器可用）。框架与站点不需要它，不启用扩展时这个地址是 404
 - **阅读与下载都有账**：阅读历史（`data/history.jsonl`）、下载历史（`data/downloads.jsonl`，**按章节记**）、收藏台账（`data/bookmarks.jsonl`）都落在项目里；书架分「云端记录 / 下载记录 / 本地文件」三类，同名系列的章节可在书架里**一键合并导出**成一个 EPUB
 - **数据都在 `data/`**：token、阅读历史、下载记录、收藏台账、页面配置统一放在项目下的 `data/` 目录（老版本的 `tokens.json` / `history.jsonl` 首次启动自动搬过去），换机只需拷这一个目录
-- **可选的 iwara.tv 站点**（接口项目 `iwara/`，与 `pixiv/` 同级，用 `python iwara/run.py` 启动）：只提供 iwara 的视频浏览 / 搜索 / 详情 / 直链解析 / 缩略图（`/api/iwara/*`，不挂任何 Pixiv 路由），还自带一个**视频页面**（`http://127.0.0.1:8766/iwara`）：列表 / 搜索 / 筛选、点开详情看简介与标签、看相关视频、`<video>` 直接播（服务端代转字节并透传 `Range`，清晰度可切换）。直链是带签名的 MP4，浏览器里能直接播。用 `pixiv/run.py` 启动时这些地址是 404
+- **可选的 iwara.tv 站点**（接口项目 `iwara/`，与 `pixiv/` 同级，用 `python iwara/run.py` 启动）：只提供 iwara 的视频浏览 / 搜索 / 详情 / 直链解析 / 缩略图（`/api/iwara/*`，不挂任何 Pixiv 路由），还自带一个**视频页面**（`http://127.0.0.1:8765/iwara`，需 `iwara/run.py` 入口并在 `.env` 里写 `SITE_BRIDGE_EXTENSIONS=iwara_web`）：列表 / 搜索 / 筛选、点开详情看简介与标签、看相关视频、`<video>` 直接播（服务端代转字节并透传 `Range`，清晰度可切换）。直链是带签名的 MP4，浏览器里能直接播。用 `pixiv/run.py` 启动时这些地址是 404
 - **可选的 asmr.one 站点**（接口项目 `asmr_one/`，与 `pixiv/` 同级，用 `python asmr_one/run.py` 启动）：只提供 asmr.one 的作品浏览 / 关键词搜索 / 作品详情 / 音轨树 / 音频与封面代转（`/api/asmr/*`，不挂任何 Pixiv 路由），**匿名可用、不需要登录**。封面与音频字节一律由服务端代转（`/api/asmr/cover/{id}`、`/api/asmr/stream?url=...`），因为浏览器所在机器同样到不了那些 Cloudflare 边缘 IP。它和 iwara 一样自带 `curl_cffi` 客户端（种子 IP 池 + ECH），但**ECH 默认是开的**（asmr 的边缘 IP 在本机是 IP 级被阻断，不叠 ECH 基本不通；要关就写 `ASMR_BRIDGE_ECH=0`）。用 `pixiv/run.py` 启动时这些地址是 404
 - **可选的 E-Hentai 站点**（接口项目 `ehviewer/`，与 `pixiv/` 同级，用 `python ehviewer/run.py` 启动）：只提供 E-Hentai / e-hentai.org 的画廊列表 / 热门榜单 / 关键词搜索 / 画廊详情 / 图片页 / 大图页解析 / 元数据 / 图片代转（`/api/eh/*`，不挂任何 Pixiv 路由），**匿名可用、不需要登录**（exhentai 里站内容会返回 401，本站不碰）。它自带 `curl_cffi` 客户端并**借道 Cloudflare 别的 anycast IP + 强制 HTTP/3** 直连 `e-hentai.org`——E-Hentai 自己解析出来的边缘 IP 在本机是 IP 级被阻断的，所以 `EH_BRIDGE_HTTP3` 默认开着，关掉大概率整个站不通。大图字节一律由服务端代转（`/api/eh/proxy?url=...`），因为 `*.hath.network` 浏览器同样到不了。用 `pixiv/run.py` 启动时这些地址是 404
 - **可选的 GitHub 站点**（接口项目 `github/`，与 `pixiv/` 同级，用 `python github/run.py` 启动）：只提供 GitHub 的只读 JSON 接口——仓库详情 / README / 目录与文件 / 发行版 / issue 与 PR / 提交 / 仓库搜索 / 用户 / 配额账本（`/api/github/*`，不挂任何 Pixiv 路由），**匿名可用**。与其它四个站点不同，它**只用现成的 `httpx`**：`api.github.com` 在本机直连就通，既不需要 `curl_cffi`、不需要借道 IP 池、也不需要 ECH，所以 `github/` 没有自己的 `requirements.txt`，`run.py` 也就是最朴素的 `bootstrap()`。代价是匿名配额只有 **60 次/小时**（search 独立且只有 10 次/小时），所以客户端会盯住响应头里的 `x-ratelimit-*` 记账、配额见底就直接本地拒绝（不白撞上游），并默认**显式不使用任何代理**（`trust_env=False`——实测走本机代理出口反而更容易撞上别人的限额）。配一个 `GITHUB_TOKEN` 可以提到 5000 次/小时。用 `pixiv/run.py` 启动时这些地址是 404
@@ -168,7 +182,7 @@ python3 -m venv .venv                                   # 可选，但推荐（W
 | `iwara/run.py` + `SITE_BRIDGE_EXTENSIONS=iwara_web` | 上面那些，再挂上 iwara 视频页面扩展（`iwara_web`）：`/iwara` 上的播放页（浏览 / 搜索 / 播放 / 相关视频） |
 | `asmr_one/run.py` | asmr.one 接口项目（`asmr_one/`）：**只有**那七个 `/api/asmr/*`（作品列表 / 搜索 / 作品详情 / 音轨树 / 封面代转 / 音频代转 / 登录态），外加 `/` 上的**导航页**；它不挂任何 Pixiv 或 iwara 路由 |
 | `ehviewer/run.py` | E-Hentai 接口项目（`ehviewer/`）：**只有**那九个 `/api/eh/*`（列表 / 热门画廊 / 搜索 / 画廊详情 / 图片页 / 大图页解析 / 元数据 / 图片代转 / 匿名态），外加 `/` 上的**导航页**；它不挂任何别的站点的路由 |
-| `github/run.py` | GitHub 接口项目（`github/`）：**只有**那十个 `/api/github/*`（仓库详情 / README / 目录与文件 / 发行版 / issue 与 PR / 提交 / 仓库搜索 / 用户 / 配额账本 / 认证态），外加 `/` 上的**导航页**；它不挂任何别的站点的路由 |
+| `github/run.py` | GitHub 接口项目（`github/`）：**只有**那十一个 `/api/github/*`（仓库详情 / README / 目录与文件 / 发行版 / issue 与 PR / 提交 / 仓库搜索 / 用户 / 配额账本 / 认证态），外加 `/` 上的**导航页**；它不挂任何别的站点的路由 |
 
 各接口项目**同级**，入口脚本同构、命令行完全一样（`--host` / `--port` / `--reload` / `--check` / `--env`），共用框架的同一套环境检查——`iwara/run.py` 会在这套检查后面追加 3～4 项 iwara 专属自检（开了 `IWARA_BRIDGE_ECH=1` 才多出 ECH 那一项），`asmr_one/run.py` 追加 3～4 项 asmr 专属自检（默认就开 ECH，所以默认 4 项，见「环境检查说明」），`ehviewer/run.py` 追加 6 项 ehviewer 专属自检（依赖 / 边缘 / 站点 / 详情 / 榜单 / 大图），`github/run.py` 追加 3 项（依赖 / 接口 / 搜索）。**不记得该跑哪个就跑根目录**：`python -m site_bridge`（或双击 `start.bat`、`sh start.sh`）会列出接口项目与扩展让你挑，挑选逻辑只有这一份（`start.bat` / `start.sh` 只把参数转发给它）。只要 Pixiv 接口就拷 `site_bridge/` + `pixiv/` 两个包；要阅读器再连 `novel/` 一起拷（并在配置里启用扩展）；要 iwara 就拷 `site_bridge/` + `iwara/`，要 iwara 的视频页面就再加 `iwara_web/`；要 asmr.one 就拷 `site_bridge/` + `asmr_one/`，要 E-Hentai 就拷 `site_bridge/` + `ehviewer/`，要 GitHub 就拷 `site_bridge/` + `github/`（站点通过 `import site_bridge.*` 用框架，框架不认识它们）。
 
@@ -391,6 +405,22 @@ site-bridge/
 │   ├── extension.py    扩展入口（固定文件名）：导出页面路由与 EXTENSION_NAV
 │   ├── web.py          页面路由（`/iwara`），靠绝对路径调 /api/iwara/*
 │   └── index.html      内置 Web 页面：视频浏览 / 搜索 / 播放（详情页 + 相关视频 + 清晰度切换）
+├── hiwara/                             工具型子项目（**不是接口项目**：无 run.py、不挂路由、不进分享包）
+│   ├── sync_upstream.py  跟版脚本：拉上游 zip → 试打 hiwara-upstream.patch → 同步进 hiwara/
+│   ├── hiwara-upstream.patch  本项目相对上游 v0.3.7 的全部改动（43 个文件，由 make_patch.ps1 生成）
+│   ├── make_patch.ps1   从「上游干净副本 + 工作副本」重新生成并校验补丁（行尾归一、防自我膨胀）
+│   ├── build_android.ps1  打 APK（自动备好 cmake / nasm / ninja / libclang，交叉编译 BoringSSL）
+│   ├── make_keystore.ps1  生成签名用的 keystore 与 keystore.properties（首次打包前跑一次）
+│   ├── make_source_package.ps1  打一份可独立构建的源码包
+│   ├── src-tauri/src/   Rust 侧改造：dns.rs（DoT 解析 + 缓存）/ snapshot.rs（拉 GitHub 边缘主机快照）/
+│   │                    resolver.rs（候选表 + 并发赛跑）/ proxy.rs（代理探测）/ stream_proxy.rs（本地视频转发）
+│   └── src/             前端改造：endpoint.ts（本地转发地址 + 清 DNS 缓存）/ iwara.ts（错误类型）/ auth.ts / login.vue
+│       （`edit/` 是上游带来的 55 个 .ai / .psd 设计稿，56.7 MB，刻意不入库：与上游逐字节一致、补丁不涉及、代码不引用）
+├── hiwara-endpoints/                   独立公开仓库（不进本仓库，见 .gitignore）
+│   ├── .github/workflows/             collect.yml（定时扫 iwara 视频、抽边缘主机、解析并验活、发布 endpoints.json）+ schedule-ping.yml（定时诊断）
+│   ├── cron/cloudflare/              定时触发 workflow_dispatch 的 Worker（GitHub 自带 cron 不准时时的兜底）
+│   ├── scripts/collect.py             采集脚本（纯标准库；TLS1.3-only + ALPN h1 + Referer/X-Site 才能过 Cloudflare）
+│   └── endpoints.json                 产物：30 台边缘主机的「主机名 → 地址」映射（被 hiwara 的 snapshot.rs 拉取）
 ├── site_bridge/                       框架（启动 / 配置 / 环境自检 / 扩展机制 / 导航页；不含任何站点知识）
 │   ├── __main__.py     项目导航：列出接口项目与扩展、选一个再启动（`python -m site_bridge` / `--list`）
 │   ├── site.py         Site 契约（站点交给框架的东西：入口工厂、标题、配置类、自检钩子）
@@ -421,16 +451,19 @@ site-bridge/
 ├── INSTALL.md                          傻瓜版安装配置说明（Windows / 安卓 Termux）
 ├── DIRECT.md                           直连思路（分层定位方法与各层手段，换了网络/加了站点时先看这份）
 ├── LICENSE                             本项目自身的许可（MIT；PixEz 相关参考的许可见「致谢与许可」）
-├── docs/                               架构与计划记录（Aegis 工作流产物，不影响运行）
+├── docs/                               文档记录（不影响运行）
+│   ├── README.md                       文档索引（读之前先看这两句：是当时的记录，不是现在的说明书）
+│   ├── hiwara-fold-in.md               把 hiwara/ 纳入整理的记录与后续清单（已入库，CI 三项待补）
 │   └── aegis/plans/                    实施计划正文（站点抽象、HTTP Range 断点续传等）
-├── tests/                              单元测试（1044 项：框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 45）
+├── tests/                              单元测试（1056 项：框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 45 + 结构 12）
 ├── openssl-libs/                       项目自带的 OpenSSL 4.x 动态库（按 平台-架构 分目录，供 ECH 模式优先加载）
 │   ├── win32-amd64/    Windows 版（4.0.2）
 │   └── android-arm64/  安卓 / Termux 版（4.0.3）
-├── examples/           Python / curl 调用示例
-└── scripts/            自检与打包脚本
-    ├── sites.py             构建侧的站点/扩展登记表（唯一事实来源：布局、标题、自带资产、扩展宿主）
-    ├── check_boundary.py    整理自检（依赖方向 + 出入口布局 + 各站点/扩展的路由差集 + 注册表↔运行时一致性）
+├── examples/                           调用示例（client.py：SiteBridge 通用层 + PixivBridge；curl.sh：按 SITE 分段）
+├── .github/workflows/                  CI：bridge-checks.yml（边界 + 单测 + 打包自检）、hiwara-static-checks.yml（工具型子项目自己的）
+└── scripts/                            自检与打包脚本
+    ├── sites.py             构建侧的登记表（唯一事实来源：接口项目 / 扩展 / 工具型子项目 / 独立仓库 / 根目录归属）
+    ├── check_boundary.py    整理自检（依赖方向 + 出入口布局 + 路由差集 + 注册表↔运行时一致性 + 根目录归属）
     └── make_share_packages.py  一键生成九个分享包（接口包 / 扩展包 / 组合包）
 ```
 
@@ -439,6 +472,7 @@ site-bridge/
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `PIXIV_REFRESH_TOKEN` | 空 | refresh token（`.env` 或 `tokens.json`） |
+| `BRIDGE_SITE` | 空 | 启动哪个接口项目，填目录名（`pixiv` / `iwara` / `asmr_one` / `ehviewer` / `github`）。`start.bat` / `start.sh` / `python -m site_bridge` / Docker 容器都读它；留空＝有终端就列出来问一句，没终端（容器、双击、后台）就用第一个。**这是全项目唯一不带 `SITE_BRIDGE_` 前缀的自有开关**，历史原因保留，不要改名 |
 | `SITE_BRIDGE_HOST` | `127.0.0.1` | 监听地址，局域网调用改 `0.0.0.0` |
 | `SITE_BRIDGE_PORT` | `8765` | 监听端口 |
 | `SITE_RATE_LIMIT_RPM` | `100` | 每分钟请求上限，被限流就调低 |
@@ -460,7 +494,7 @@ site-bridge/
 | `PIXIV_ECH_IPS` | 空 | 逗号分隔，覆盖 ECH 用的 Cloudflare 入口 IP（默认 `104.18.10.118,104.18.11.118,104.18.42.239,104.16.132.229`，按实测可用率排序） |
 | `PIXIV_OPENSSL_DIR` | 空 | 含 OpenSSL **4.0+** `libssl`/`libcrypto` 的目录（**仅 ECH 模式需要**）。留空时用项目自带的 `openssl-libs/`，再退回系统安装位置；填了就**优先**用它 |
 | `SITE_BRIDGE_EXTENSIONS` | 空 | 要挂载的**附属项目（扩展）**目录，逗号分隔、按顺序挂载；相对路径按项目根算。留空＝只跑站点自己的接口。写 `novel` 就会去找 `novel/extension.py` 并把小说阅读器挂上，写 `iwara_web` 就会挂上 iwara 的视频页面，见「附属项目（扩展）」 |
-| `SITE_BRIDGE_NAV_LINKS` | 空 | 额外列进导航页「其它入口」段的链接，写成 `标题=地址`，多项用逗号 / 分号 / 换行分隔（如 `iwara 视频=http://127.0.0.1:8766/`）。只写地址时拿地址当标题 |
+| `SITE_BRIDGE_NAV_LINKS` | 空 | 额外列进导航页「其它入口」段的链接，写成 `标题=地址`，多项用逗号 / 分号 / 换行分隔（如 `iwara 视频=http://127.0.0.1:8766/`，这里的 8766 是**另开的第二个实例**用 `--port` 指定的端口，不是默认端口 8765）。只写地址时拿地址当标题 |
 | `SITE_PROXY`（别名 `SITE_BRIDGE_PROXY`） | 空 | 如 `http://127.0.0.1:7890`；设置后所有 Pixiv 请求（API / OAuth / 图片 / 自检）都走代理，**优先于 ECH 与 SNI 绕过**，见「代理通道」 |
 | `IWARA_BRIDGE_ECH` | 关 | `1/true/yes/on` 给 iwara 开 ECH（加密 SNI），见「iwara.tv」；只影响 `api` / `www` 这两个在 Cloudflare 后的主机 |
 | `IWARA_BRIDGE_ECH_CONFIG` | 空 | 自定义 iwara 用的 ECHConfigList（base64）；留空走 DoH（`dns.alidns.com` → `223.5.5.5`），失败用内置默认值 |
@@ -568,7 +602,10 @@ main(site=SITE)
 | `login_check` | `login_check(settings) -> int`，`--check` 的退出码（校验登录态；允许匿名时可以返回 0） |
 | `network_hint` | `network_hint(results, settings) -> None`，网络项失败时打印的排查提示 |
 
-最后在 `scripts/sites.py` 的 `SITES` 里登记一条（`SiteInfo("mysite", "mysite", "My Site", ...)`，站点自带动态库就同时加进 `SITE_ASSETS`）。这份登记表是**构建侧唯一的事实来源**：`scripts/check_boundary.py` 用它比对「注册表 ↔ 运行时 `SITE`」并断言各站点路由互不越界，`scripts/make_share_packages.py` 用它生成接口包。跑一遍 `python scripts/check_boundary.py` 就能确认新站点布局成立。
+最后在 `scripts/sites.py` 的 `SITES` 里登记一条（`SiteInfo("mysite", "mysite", "My Site", ...)`，站点自带动态库就同时加进 `SITE_ASSETS`）。这份登记表是**构建侧唯一的事实来源**：`scripts/check_boundary.py` 用它比对「注册表 ↔ 运行时 `SITE`」、断言各站点路由互不越界、并检查根目录每个目录都有归属，`scripts/make_share_packages.py` 用它生成接口包。跑一遍 `python scripts/check_boundary.py` 就能确认新站点布局成立。
+
+> 反过来：只想让一个新目录**先待着**、还够不上接口项目（没有 `run.py`、不挂路由，例如 `hiwara/`），就登记进 `TOOL_PROJECTS`（工具型子项目）或 `EXTERNAL_PROJECTS`（自己的 git 与远端的独立仓库）。两者都不进 `SITES`，所以不会影响分享包数量与路由对账；它们的差别只在「谁负责构建」和「本仓库是否跟踪它」。等它真的接上框架时再从那一类挪进 `SITES`。
+
 
 ## Web 页面（小说阅读器）
 
@@ -618,7 +655,7 @@ main(site=SITE)
 - 输入框在窄屏为 `16px` 字号（iOS 不会因聚焦而放大页面）、常用按钮整行铺满；卡片单列、封面放大到 64×88；按钮 / 可点区域按 ≥44px 设计。
 - 顶栏 / 标签栏 / 抽屉 / 提示条都带 `env(safe-area-inset-*)`，刘海屏与手势条不遮挡内容；阅读工具条在窄屏可横向滑动。
 - 阅读设置（`Aa`）与目录抽屉在手机上都是全宽浮层，浮在标签栏之上。
-- 手机上访问用 `http://<电脑局域网 IP>:8765/novel`（后端需以 `HOST=0.0.0.0` 启动，见「局域网访问」）。
+- 手机上访问用 `http://<电脑局域网 IP>:8765/novel`（后端需以 `SITE_BRIDGE_HOST=0.0.0.0`（或 `--host 0.0.0.0`）启动，见「局域网访问」）。
 
 打开小说报错时怎么看（页面已内置提示）：
 
@@ -870,17 +907,39 @@ GitHub 是第五个站点，与前面四个都无关，由独立的接口项目 
 
 ## 调用示例
 
+`examples/` 里有两份可以直接跑的示例（它们会被拷进**每个**接口分享包，所以刻意
+只讲「框架自带的那一层」，再单独补一段 pixiv 专有的；其余四站的路由见上面「接口清单」）：
+
+- [`examples/client.py`](examples/client.py) —— `SiteBridge` 只覆盖框架自带的路由
+  （`/api/health`、`/openapi.json` 路由清单、裸 `get`/`post`），拿它打哪一站都成立；
+  `PixivBridge` 在它之上补 pixiv 专有的（认证状态、插画、排行、搜索、用户、`/api/next`、`/img`）。
+- [`examples/curl.sh`](examples/curl.sh) —— 前两段（健康检查、路由清单）哪一站都能跑，
+  后面用 `SITE=iwara ./examples/curl.sh` 这样挑分段。
+
+想看某一站到底有哪些路由，不用读文档：`python examples/client.py --list-routes`
+（它读 `/openapi.json`，不碰任何内容接口、不需要凭据）。
+
 ### curl
 
 ```bash
-# 日榜前几条
+# 哪一站都能跑：健康检查
+curl -s "http://127.0.0.1:8765/api/health"
+
+# 哪一站都能跑：这一站有哪些路由（不需要凭据、不碰上游）
+curl -s "http://127.0.0.1:8765/openapi.json" \
+  | python -c 'import json,sys; print("\n".join(sorted(json.load(sys.stdin)["paths"])))'
+
+# pixiv：认证状态（其余四站是 /api/<前缀>/auth）
+curl -s "http://127.0.0.1:8765/api/auth/status"
+
+# pixiv：日榜前几条
 curl -s "http://127.0.0.1:8765/api/ranking?mode=day" | jq '.illusts[:3] | .[].title'
 
-# 搜索
+# pixiv：搜索
 curl -s -G "http://127.0.0.1:8765/api/search/illust" \
   --data-urlencode "word=初音ミク" --data-urlencode "sort=popular_desc"
 
-# 翻页：取响应的 next_url
+# pixiv：翻页，取响应的 next_url
 curl -s -G "http://127.0.0.1:8765/api/next" \
   --data-urlencode "url=https://app-api.pixiv.net/v1/illust/ranking?mode=day&offset=30&filter=for_android"
 ```
@@ -888,7 +947,7 @@ curl -s -G "http://127.0.0.1:8765/api/next" \
 ### Python（同步客户端，见 `examples/client.py`）
 
 ```python
-from examples.client import PixivBridge
+from examples.client import PixivBridge, SiteBridge
 
 bridge = PixivBridge("http://127.0.0.1:8765")
 illust = bridge.illust(97682620)          # 插画详情
@@ -896,6 +955,11 @@ ranking = bridge.ranking("day")           # 日榜
 search = bridge.search_illust("初音ミク", sort="popular_desc")
 page2 = bridge.next(search["next_url"])   # 翻页
 img_url = bridge.image_url(illust["illust"]["image_urls"]["original"])  # 直链（走代理）
+
+# 换一站：通用层不用改，专有接口用 get() 直接打
+github = SiteBridge("http://127.0.0.1:8765")   # BRIDGE_SITE=github 起的那一个
+repo = github.get("/api/github/repo/encode/httpx")
+routes = github.routes()                       # 这一站的全部路由
 ```
 
 ### 任意语言
@@ -904,12 +968,17 @@ img_url = bridge.image_url(illust["illust"]["image_urls"]["original"])  # 直链
 
 ## 分页说明
 
-Pixiv 列表接口的分页基于 `next_url`（不是页码）。服务的行为：
+**没有统一的分页形态**——各站上游本来就不一样，网关只是把它转出来。已知三种：
 
-1. 列表接口的响应里透传 Pixiv 返回的 `next_url` 字段
-2. 需要下一页时，把 `next_url` 原样传给**同一个列表接口的 `next_url` 参数**，或统一用 `GET /api/next?url=...`
+| 站点 | 形态 | 怎么翻 |
+| --- | --- | --- |
+| pixiv | `next_url` 游标 | 把响应里的 `next_url` 原样交给同一接口的 `next_url` 参数，或统一走 `GET /api/next?url=...`。只接受 `app-api.pixiv.net`（防 SSRF） |
+| iwara / asmr_one | 页码 | `page` + `limit`（iwara 从 0 开始、asmr 从 1 开始，都是上游的约定） |
+| ehviewer | 光标 | `cursor` = 上一页最后一个 gid，首页留空；服务另外透出 `next_cursor` |
+| github | 页码 | `page` + `per_page`（`per_page` 缺省取 `GITHUB_PER_PAGE`，夹在 1..100） |
 
-`next_url` 只接受 `app-api.pixiv.net` 主机，其他主机一律拒绝（防 SSRF）。
+`/api/next` 只有 pixiv 站提供（它是唯一用 URL 游标的站点）。其余站翻页就是换
+`page` / `cursor` 参数，不需要它。
 
 ## 图片代理
 
@@ -981,17 +1050,20 @@ curl -s -o sample.jpg "http://127.0.0.1:8765/img/c/250x250_80_a2/img-master/img/
 ## 开发自检（测试与边界检查）
 
 ```bash
-python -m unittest discover -s tests       # 1044 项应全绿（框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 45）
+python -m unittest discover -s tests       # 1056 项应全绿（框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 45 + 结构 12）
 python scripts/check_boundary.py           # 拆分边界自检
 python scripts/make_share_packages.py --check   # 分享包内容自检（不写 zip）
 ```
 
-`scripts/check_boundary.py` 做四件事：用 AST 扫依赖方向与出入口布局，再实际建一次应用对比路由，最后拿构建侧登记表与运行时对账。
+这三条也在 CI 里跑（[`.github/workflows/bridge-checks.yml`](.github/workflows/bridge-checks.yml)，Python 3.12 / 3.13 两档；没装 `curl_cffi` 时 iwara / asmr_one / ehviewer 那几片会整块 skip，与本地新克隆的状态一致）。
+
+`scripts/check_boundary.py` 做五件事：用 AST 扫依赖方向与出入口布局，再实际建一次应用对比路由，拿构建侧登记表与运行时对账，最后核对根目录归属。
 
 1. `site_bridge/` 是纯框架：里面没有任何模块 `import pixiv` / `import iwara` / `import asmr_one` / `import novel` / `import iwara_web`——依赖是单向的，框架不认识任何站点与扩展；
 2. 站点只许 import 框架和自己（**各站点互不依赖**，`iwara` 不许 import `pixiv`，`asmr_one` 谁都不许 import）；扩展只许 import 框架、自己和宿主站点；
 3. 出入口布局成立：`pixiv/run.py`、`iwara/run.py`、`asmr_one/run.py`、`ehviewer/run.py` 与 `github/run.py` 五个接口入口都在且同级，`novel/run.py`、`iwara_web/run.py`、根 `run.py` **都不存在**（两个扩展由扩展机制启用），且 `novel/extension.py`、`iwara_web/extension.py` 两个扩展入口存在；
-4. 路由对账：先建框架外壳（只有 `/api/health` 与导航页），再建各站点应用与「挂上扩展」的应用，断言 —— `iwara` 比外壳多出的恰好是那 10 条 `/api/iwara/*`、`asmr_one` 多出的恰好是那 7 条 `/api/asmr/*`、`ehviewer` 多出的恰好是那 9 条 `/api/eh/*`、`github` 多出的恰好是那 11 条 `/api/github/*`（多一条少一条都算越界）、各站点的路由**互不相交**（`pixiv` 上没有任何 `/api/iwara` 或 `/api/asmr`，`iwara` / `asmr_one` 上没有任何 Pixiv 接口）、每个扩展比宿主多出的恰好是它声明的那些路径；同时比对 `scripts/sites.py` 的登记与运行时 `SITE` 的 name / title / version / directory / required_files 一致。
+4. 路由对账：先建框架外壳（只有 `/api/health` 与导航页），再建各站点应用与「挂上扩展」的应用，断言 —— `iwara` 比外壳多出的恰好是那 10 条 `/api/iwara/*`、`asmr_one` 多出的恰好是那 7 条 `/api/asmr/*`、`ehviewer` 多出的恰好是那 9 条 `/api/eh/*`、`github` 多出的恰好是那 11 条 `/api/github/*`（多一条少一条都算越界）、各站点的路由**互不相交**（`pixiv` 上没有任何 `/api/iwara` 或 `/api/asmr`，`iwara` / `asmr_one` 上没有任何 Pixiv 接口）、每个扩展比宿主多出的恰好是它声明的那些路径；同时比对 `scripts/sites.py` 的登记与运行时 `SITE` 的 name / title / version / directory / required_files 一致。**pixiv 的自有路由（54 条）不在逐条对账范围内**：它含 `/img` 与 `/img/{path:path}` 通配，手抄全集维护成本高于收益，所以它只受「站点之间路由不许相交」的间接约束（原因写在 `scripts/sites.py` 的 `SITE_ROUTE_PATHS` 上方）；
+5. **根目录归属**：根目录下每个目录都得在 `scripts/sites.py` 里说清是哪一类 —— 接口项目（`SITES`）/ 扩展（`EXTENSIONS`）/ 工具型子项目（`TOOL_PROJECTS`，如 `hiwara/`）/ 独立仓库（`EXTERNAL_PROJECTS`，如 `hiwara-endpoints/`）/ 基础设施（`INFRA_DIRS`：`site_bridge/`、`tests/`、`scripts/`、`docs/`、`examples/`、`data/`、`openssl-libs/`、`_scratch/`、`_tmp_tests/`）。冒出一个没登记的目录就直接失败，不会再出现「根目录这个 `hiwara/` 是哪来的、能不能删」要靠翻提交记录才能回答的事。这条也是**把一个新子项目纳入整理的入口**：先登记，再让它自己逐步满足上面四条。
 
 改了 imports、挪了路由或动了入口脚本后跑一下它，比等到运行时才 404 省事。测试给 `novel` 那一层的用例统一走 helper（`tests/test_bridge.py`），因为三台账 / 配置 / 书架 / 阅读器页面现在都由扩展挂载，用框架外壳或 `pixiv.app.create_app` 打这些路径会 404。
 
@@ -1038,6 +1110,7 @@ python scripts/make_share_packages.py --check    # 只自检内容、不写 zip
 | `novel/`（含 `novel/extension.py`）、`novel/web/index.html` | **要阅读器就必须拷** | 小说阅读扩展（挂在 `pixiv/` 站点上）；漏拷时 `/novel` 直接 404、书架那几个接口不可用。拷过去后在 `.env` 里写 `SITE_BRIDGE_EXTENSIONS=novel` 启用 |
 | `iwara/`、`iwara/requirements.txt` | **要 iwara 就必须拷** | iwara 接口项目（视频接口）；漏拷时 `/api/iwara/*` 全部 404。首次启动会自动补装 `curl_cffi` |
 | `iwara_web/` | **要 iwara 视频页面就必须拷** | iwara 的播放页扩展（含 `iwara_web/index.html`）；漏拷时 `/iwara` 是 404（`/api/iwara/*` 不受影响）。拷过去后在 `.env` 里写 `SITE_BRIDGE_EXTENSIONS=iwara_web` 启用（它调 iwara 的接口，所以 `iwara/` 也得在） |
+| `asmr_one/`、`asmr_one/requirements.txt` | **要 asmr.one 就必须拷** | asmr.one 接口项目；漏拷时 `/api/asmr/*` 全部 404。首次启动会自动补装 `curl_cffi`（匿名可用，不需要登录） |
 | `ehviewer/`、`ehviewer/requirements.txt` | **要 E-Hentai 就必须拷** | E-Hentai 接口项目；漏拷时 `/api/eh/*` 全部 404。首次启动会自动补装 `curl_cffi` |
 | `github/` | **要 GitHub 就必须拷** | GitHub 接口项目；漏拷时 `/api/github/*` 全部 404。**不用额外依赖**（只用根清单里的 `httpx`），也没有 `requirements.txt` |
 | `start.bat`、`start.sh`、`pixiv/get_token.py`、`iwara/get_token.py`、`INSTALL.md`、`DIRECT.md`、`requirements-termux.txt` | **建议拷** | 一键启动脚本、两个登录助手、傻瓜版说明、直连思路文档、Termux 专用依赖清单 |
@@ -1056,7 +1129,7 @@ Windows（PowerShell，先 `robocopy` 暂存一份干净的副本再压缩，这
 ```powershell
 $stage = "$env:TEMP\site-bridge"   # 目录名会成为压缩包里的根文件夹，保持 site-bridge
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-robocopy . $stage /E /XD .venv venv __pycache__ dist _tmp_tests data /XF .env tokens.json history.jsonl *.pyc /NFL /NDL /NJH /NJS /NP
+robocopy . $stage /E /XD .venv venv __pycache__ dist _tmp_tests data _scratch hiwara hiwara-endpoints /XF .env tokens.json history.jsonl *.pyc /NFL /NDL /NJH /NJS /NP
 Compress-Archive -Path $stage -DestinationPath "dist\site-bridge.zip" -Force
 Remove-Item $stage -Recurse -Force
 ```
@@ -1070,6 +1143,7 @@ Linux / macOS（Windows 10 1803+ 自带的 `tar` 也可以直接用这条命令�
 ```bash
 tar --exclude=.venv --exclude=venv --exclude=__pycache__ --exclude=.env \
     --exclude=tokens.json --exclude=history.jsonl --exclude=data --exclude=dist --exclude=_tmp_tests \
+    --exclude=_scratch --exclude=hiwara --exclude=hiwara-endpoints \
     --exclude=.git --exclude='*.pyc' -czf dist/site-bridge.tar.gz .
 ```
 

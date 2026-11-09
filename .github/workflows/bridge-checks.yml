@@ -1,0 +1,63 @@
+# Site Bridge 自身的静态与结构检查。
+#
+# 只做三件不需要外部网络、不需要站点凭据的事（就是 README「开发自检」里
+# 让人手敲的那三条）：边界检查、单元测试、分享包结构自检。
+#
+# 为什么就这三件：
+#   * 边界检查（check_boundary.py）是「整理」这件事的判据 —— 框架不许认识
+#     站点、站点互不依赖、路由不许串台、根目录每个目录都得有归属。这四条
+#     一旦破了，整理就白做了，所以必须每次提交都验。
+#   * 单元测试里绝大多数不联网（假凭据 + httpx MockTransport）。没装 curl_cffi
+#     时 iwara/asmr_one/ehviewer 那几片会整块 skip，CI 也不装它：它们是带编译
+#     产物的包，装上等于给每次 CI 加几分钟和一堆平台差异，而这三站的逻辑用
+#     mock 测的部分与 curl_cffi 无关。
+#   * 打包自检（make_share_packages.py --check）验的是「分享包里的目录结构与
+#     手册齐不齐」，是纯文件系统操作，不生成 zip。
+#
+# 不跑 hiwara 的检查：那套在 hiwara-static-checks.yml 里单独跑（只跑得起
+# eslint + vue-tsc，理由写在该文件头部与 hiwara/doc/TASKS.md）。
+
+name: bridge-checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: bridge-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.12 是 Dockerfile 的底座，3.13 是本机与 Termux 的日常版本。
+        # 两个都要过：requirements-termux.txt 专门为 3.13 钉过 pydantic 1.x。
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: 装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: 边界检查
+        run: python scripts/check_boundary.py
+
+      - name: 分享包结构自检
+        run: python scripts/make_share_packages.py --check
+
+      - name: 单元测试
+        run: python -m unittest discover -s tests -v

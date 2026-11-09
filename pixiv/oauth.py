@@ -79,6 +79,10 @@ class OAuthManager:
             "user": self._user,
         }
         try:
+            # 目录可能还不存在（首次启动、或 SITE_TOKEN_FILE 指到新建的目录），
+            # 不补这一步 write_text 会抛 FileNotFoundError；下面又把 OSError 吞掉，
+            # 结果就是「登录成功但 token 没落盘」，下次启动悄悄回到未登录。
+            self._settings.token_file.parent.mkdir(parents=True, exist_ok=True)
             self._settings.token_file.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2),
                 encoding="utf-8",

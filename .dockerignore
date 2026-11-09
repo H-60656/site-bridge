@@ -1,17 +1,53 @@
-# 只打包运行必需的文件；凭据、虚拟环境、缓存、离线包都不进镜像。
-.venv/
-venv/
-__pycache__/
-*.pyc
+# 只打包运行必需的文件；凭据、虚拟环境、缓存、离线包、非运行时的兄弟项目都不进镜像。
+#
+# 这份文件同时决定 `docker build` 的**上下文体积**：上下文是整棵项目目录先发给
+# daemon，再按这里的规则剔除。漏掉一个大目录，光是发上下文就要传几个 GB。
+# 目前这几个大目录必须显式排除（数字是 2026-11 的量级）：
+#   _scratch/          ~5.2 GB  hiwara 的工具链与探针缓存（见 .gitignore 的说明）
+#   hiwara/            ~6.3 GB  Tauri Android 客户端，自带构建流程，不进接口服务镜像
+#   hiwara-endpoints/  ~180 MB  独立公开仓库（自己的 .git 与远端）
+# 排除后上下文约 20 MB 级。
+
+# 凭据与个人数据
 .env
 tokens.json
 data/
 history.jsonl
+*_test_tokens.json
+
+# 虚拟环境 / 缓存 / 离线包
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
 wheels/
 pip-wheels/
-web-check.png
+.pytest_cache/
+pytest-cache-files-*/
+
+# 产物与临时目录
 dist/
+web-check.png
+_tmp_tests/
+
+# 兄弟项目：不是本镜像的运行时依赖
+_scratch/
+hiwara/
+hiwara-endpoints/
+
+# OpenSSL 4.x 是按平台架构分目录的：镜像只需要 Linux 版（放进
+# openssl-libs/linux-x86_64/ 才会被下面的 COPY 一起带进镜像），另外两份白占体积。
+openssl-libs/win32-amd64/
+openssl-libs/android-arm64/
+
+# 仓库自身与开发期文件
+.git/
+.github/
+.gitignore
+.gitattributes
+.dockerignore
+docs/
+scripts/
 tests/
 examples/
-.git/
-.gitignore
