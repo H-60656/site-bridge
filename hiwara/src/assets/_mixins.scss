@@ -1,0 +1,73 @@
+@use 'sass:map';
+
+/* =============================================================
+   响应式断点变量 & Mixin
+   ============================================================= */
+$breakpoints: (
+  sm: 540px,
+  md: 720px,
+  lg: 960px,
+  xl: 1140px,
+  xxl: 1320px,
+);
+
+/// 向上适配（min-width），常用于「从小屏到大屏」渐进增强
+/// @param {String} $bp - 断点名称，如 sm / md / lg / xl / xxl
+@mixin up($bp) {
+  $width: map.get($breakpoints, $bp);
+  @if $width {
+    @media (min-width: $width) {
+      @content;
+    }
+  } @else {
+    @error "未知断点 `#{$bp}`，可选值: #{map.keys($breakpoints)}";
+  }
+}
+
+/// 向下适配（max-width），常用于「从大屏到小屏」降级适配
+/// @param {String} $bp - 断点名称
+@mixin down($bp) {
+  $width: map.get($breakpoints, $bp);
+  @if $width {
+    @media (max-width: ($width - 1px)) {
+      @content;
+    }
+  } @else {
+    @error "未知断点 `#{$bp}`，可选值: #{map.keys($breakpoints)}";
+  }
+}
+
+/// 仅在某区间内生效（between）
+/// @param {String} $lower - 下限断点（含）
+/// @param {String} $upper - 上限断点（不含）
+@mixin between($lower, $upper) {
+  $lower-w: map.get($breakpoints, $lower);
+  $upper-w: map.get($breakpoints, $upper);
+  @if $lower-w and $upper-w {
+    @media (min-width: $lower-w) and (max-width: ($upper-w - 1px)) {
+      @content;
+    }
+  } @else {
+    @error "未知断点，可选值: #{map.keys($breakpoints)}";
+  }
+}
+
+/// 仅在手机竖屏（< md）时生效，平板不受此限制
+/// 用于需要在手机端锁定竖屏布局的场景
+@mixin portrait-mobile-only {
+  @include down(md) {
+    @media (orientation: portrait) {
+      @content;
+    }
+  }
+}
+
+/// 仅在平板横屏（≥ md）时生效
+/// 用于平板横屏下的专属布局优化
+@mixin landscape-tablet {
+  @include up(md) {
+    @media (orientation: landscape) {
+      @content;
+    }
+  }
+}

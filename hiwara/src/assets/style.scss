@@ -1,0 +1,211 @@
+@use "./scrollbar.scss";
+@use "./color.scss";
+
+/* =============================================================
+   根字号钉死为 16px（不要让系统字体大小把它放大）
+   -------------------------------------------------------------
+   Vuetify 的基础样式里写着 `html { font-size: 1rem }`。在根元素上，
+   `1rem` 解析的是「浏览器的默认字号」，而 Android WebView 会把这个
+   默认字号跟着系统的「字体大小」设置一起放大（实测用户机器上被放
+   到了 20px，即 125%）。
+
+   后果很隐蔽：凡是 px 写死的尺寸（头像是 40px、搜索胶囊是 32px）都
+   纹丝不动，而凡是 rem/em 的（所有 FontAwesome 图标的 1em/1.25em、
+   Vuetify 的按钮高度/内边距/控件尺寸）整体放大 25% —— 表现就是
+   「图标偏大、按钮和间距比以前粗壮」，但对着一张截图量 px 元素却
+   怎么量都对。
+
+   这里用 16px 写死：px 不受任何字体缩放通道影响，所以图标与控件的
+   尺寸从此与设计稿一一致。不用 `html { font-size: 100% }`（那等于
+   继续跟随默认字号），也不用 rem 值（根元素上的 rem 是自引用）。
+   加 !important 是因为它必须压过 Vuetify 的 `html{font-size:1rem}`，
+   且不能依赖两条 CSS 的打包顺序（顺序会随 manualChunks 变化）。
+   ============================================================= */
+html {
+  font-size: 16px !important;
+}
+
+/* =============================================================
+   图标视觉尺寸收敛（全局唯一旋钮）
+   -------------------------------------------------------------
+   FontAwesome 的运行时 CSS 写着：
+
+     .svg-inline--fa { height: 1em; width: var(--fa-width, 1.25em); }
+
+   也就是图标高度 = 父级 font-size，而同样字号的文字，视觉高度（大写
+   字母高 / cap height）大约只有 0.72em。两者并排时图标必然比文字
+   「大一圈」—— 这不是 bug，是留白不同：字形本身自带上下留白，svg
+   的 1em 盒子却是满的。
+
+   放大镜尤为明显：它是个正圆，在 1em 高的盒子里顶满（18 × 14.39px @
+   0.9rem），旁边 14.4px 的字看起来就小得多，于是观感是「图标被放大
+   了，文字没变」。
+
+   这里把图标整体压到 0.85em，与文字视觉高度对齐；--icon-scale 是唯一
+   旋钮，改这一个数就能整体调大调小（1 = 恢复 FontAwesome 原样）。
+
+   为什么用 !important：FA 的样式是 JS 运行时注入到 <head> 的，注入位置
+   「最后一个 STYLE/LINK 之前」，因此它可能排在我们的 bundle 前后不定的
+   位置；靠顺序取胜不可靠，直接提高优先级。
+   ============================================================= */
+:root {
+  --icon-scale: 0.85;
+}
+
+.svg-inline--fa {
+  height: calc(1em * var(--icon-scale, 1)) !important;
+  width: calc(var(--fa-width, 1.25em) * var(--icon-scale, 1)) !important;
+  vertical-align: -0.1em !important;
+}
+
+/* =============================================================
+   Vuetify 组件全局暗黑模式适配
+   所有 CSS 变量由 color.scss 中的 :root / .dark-theme / @media 控制
+   ============================================================= */
+
+/* ---- 浮层/抽屉 ---- */
+.v-overlay__content {
+  background-color: var(--color-bg-card);
+}
+
+.v-bottom-sheet .v-sheet {
+  background-color: var(--color-bg-card);
+}
+
+/* ---- v-card (弹窗、卡片) ---- */
+.v-card {
+  background-color: var(--color-bg-card) !important;
+  color: var(--color-text-primary) !important;
+}
+
+/* ---- v-dialog 遮罩 ---- */
+.v-overlay--active > .v-overlay__scrim {
+  background: var(--color-bg-overlay) !important;
+}
+
+/* ---- v-list / v-list-item ---- */
+.v-list {
+  background-color: var(--color-bg-card) !important;
+  color: var(--color-text-primary) !important;
+}
+
+.v-list-item {
+  color: var(--color-text-primary) !important;
+}
+
+.v-list-item-title {
+  color: var(--color-text-primary) !important;
+}
+
+.v-list-item-subtitle {
+  color: var(--color-text-muted) !important;
+}
+
+/* ---- v-chip ---- */
+.v-chip {
+  background-color: var(--color-bg-tag) !important;
+  border-color: var(--color-bg-tag-border) !important;
+  color: var(--color-text-secondary) !important;
+}
+
+/* ---- v-text-field / v-textarea (Outlined 变体) ---- */
+.v-field {
+  background-color: var(--color-bg-card) !important;
+  color: var(--color-text-primary) !important;
+}
+
+.v-field .v-field__outline {
+  color: var(--color-border-input) !important;
+}
+
+.v-field .v-label {
+  color: var(--color-text-placeholder) !important;
+}
+
+.v-field input,
+.v-field textarea {
+  color: var(--color-text-primary) !important;
+}
+
+.v-field input::placeholder,
+.v-field textarea::placeholder {
+  color: var(--color-text-placeholder-light) !important;
+}
+
+.v-field--focused .v-label {
+  color: var(--color-primary) !important;
+}
+
+/* ---- v-select ---- */
+.v-select .v-field {
+  background-color: var(--color-bg-card) !important;
+}
+
+/* ---- v-switch ---- */
+.v-switch .v-label {
+  color: var(--color-text-primary) !important;
+}
+
+/* ---- v-btn (flat/tonal 变体) ---- */
+.v-btn--variant-flat,
+.v-btn--variant-tonal {
+  color: var(--color-text-on-primary) !important;
+}
+
+.v-btn--variant-outlined {
+  border-color: var(--color-primary) !important;
+}
+
+/* ---- v-progress-circular ---- */
+.v-progress-circular {
+  color: var(--color-primary) !important;
+}
+
+/* ---- v-progress-linear ---- */
+.v-progress-linear {
+  color: var(--color-primary) !important;
+}
+
+/* ---- v-divider ---- */
+.v-divider {
+  border-color: var(--color-border-divider) !important;
+}
+
+/* ---- v-snackbar ---- */
+.v-snackbar__wrapper {
+  color: var(--color-text-on-primary) !important;
+}
+
+/* ---- v-infinite-scroll ---- */
+.v-infinite-scroll__side {
+  color: var(--color-text-muted) !important;
+}
+
+/* ---- v-tabs-window ---- */
+.v-window__container {
+  background-color: transparent !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow-y: hidden !important;
+}
+
+#app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  > div {
+    flex: 1;
+    height: 100%;
+  }
+}
+
+.v-btn {
+  letter-spacing: 0 !important;
+}

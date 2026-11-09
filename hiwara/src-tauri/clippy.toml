@@ -1,0 +1,23 @@
+# clippy 配置（hiwara · src-tauri）
+#
+# 这里只放「阈值」类配置：它们决定 clippy 何时才算「太长/太多」，改阈值不会改变
+# 任何编译产物，也不会让并行开发中的其他人突然撞到编译失败。
+#
+# 接入方式：`cd src-tauri && cargo clippy --target aarch64-linux-android --all-targets`
+# （Windows 上按团队约定还要带 TMP / PATH / NDK 那几个环境变量）。
+#
+# **刻意不做的事**：不在 Cargo.toml 里加 `[lints]` 的 `deny`。现在项目还在并行
+# 开发，一旦 deny，任何一条新告警都会变成编译错误，把无关改动的人直接卡死
+# （前端那次 `prettier --write` 已经教过一次「工具不该替人决定提交边界」）。
+# 等这批 Rust 优化全落地、告警稳定在 0 之后，再考虑在 CI 上用
+# `cargo clippy -- -D warnings` 单独挡一道，那比写进 Cargo.toml 更好撤回。
+
+# 参数个数阈值。默认 7，本项目 `lib.rs::download_inner`、`stream_proxy::serve_local`
+# 这类函数天生参数多（app / url / path / id / 并发 / 各阶段回调…），拆成结构体
+# 会牵动 `#[tauri::command]` 的 invoke 契约，收益不抵风险，所以放宽到 10。
+too-many-arguments-threshold = 10
+
+# 类型复杂度阈值（clippy 默认 250）。本项目大量使用
+# `Result<Box<dyn std::error::Error + Send + Sync>, ...>` / 嵌层 `Option<Vec<(String, u16)>>`，
+# 属于领域本身的样子，放宽到 300 只留真正失控的类型。
+type-complexity-threshold = 300

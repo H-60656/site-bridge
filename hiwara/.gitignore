@@ -1,0 +1,64 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Vite / TypeScript build artifacts
+.vite/
+*.tsbuildinfo
+coverage/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.fleet/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Environment variables (may contain sensitive credentials)
+.env
+.env.*
+!.env.example
+
+# Local dev scratch / mock test files (root level only)
+/tmp/
+plans
+/test/
+
+# Temporary / backup files
+*.tmp
+*.temp
+*.bak
+
+# Docker build output & logs
+docker/release/
+docker/logs/
+
+# Tauri Android keystore (contains sensitive credentials)
+src-tauri/gen/android/keystore.properties
+
+discarded
+release

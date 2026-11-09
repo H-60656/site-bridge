@@ -1,0 +1,32 @@
+# 构建产物
+dist
+release
+
+# 依赖
+node_modules
+
+# Rust 侧（cargo fmt 管，且含生成的 Android 工程）
+src-tauri
+
+# Tauri 本地插件工程
+tauri-plugin-device
+tauri-plugin-mwebview
+
+# 锁文件由 npm 维护
+package-lock.json
+
+# locale 是机器维护的数据文件，不能被 Prettier 重排
+src/locale
+
+# doc/ 是人工维护的文档：TASKS.md 靠行号对照表追踪进度，
+# prettier --write 会重排表格并把行号引用改乱（与 src/locale 同理）
+doc
+
+# 压缩产物
+*.min.*
+
+# 二进制 / 图片资源
+*.png
+*.ico
+*.icns
+*.patch

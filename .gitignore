@@ -29,9 +29,38 @@ site_bridge_server_test_tokens.json
 # 分享打包产物（用 README「打包与移植」里的命令随时重新生成）
 dist/
 
-# 开发时的临时探针、中间报告与离线 wheel（不属于项目代码；删掉不影响运行）
+# 开发时的临时探针、中间报告、离线 wheel 与本机构建缓存（不入库）。
+# 注意：_scratch/ 不能整体随手删 —— _scratch/toolchain/ 是 hiwara/build_android.ps1
+# 的硬性依赖（cargo / rustup / android-ndk-r27c / libclang.dll /
+# android-toolchain.cmake / nasm / ninja），_scratch/tmp/ 是脚本的 TMP/TEMP，
+# 删掉后必须重新备齐才能打 APK；其余子目录（探针、报告、sync 树）才是可随时删的再生缓存。
 _scratch/
 
 # pytest 在本机写缓存失败时留下的空目录
 pytest-cache-files-*/
 .pytest_cache/
+
+# hiwara/ 是 Tauri 写的 Android 客户端子项目（只接入 iwara.tv，不打接口服务）。
+# 上游自带的 hiwara/.gitignore 已经忽略了 node_modules / dist / target / release
+# 与 gradle 生成物；这里只补它漏掉的、以及本机私有的东西。
+#
+# 安卓签名私钥：make_keystore.ps1 生成，**绝不能入库**（入库等于把签名身份送人）。
+hiwara/src-tauri/gen/android/android.keystore
+# 私钥口令。上游 .gitignore 已忽略它，这里再说一次，免得以后改上游文件时丢掉。
+hiwara/src-tauri/gen/android/keystore.properties
+# tauri CLI 每次构建都会往 assets/ 里塞一份 tauri.conf.json 副本，属于生成物。
+hiwara/src-tauri/gen/android/app/src/main/assets/
+# 本机构建日志
+hiwara/*.log
+
+# 设计稿（.ai / .psd 源文件，55 个 / 56.7 MB）。它们是上游仓库原样带过来的，
+# 已核对与 _scratch/hiwara-main.zip 里同名文件逐字节一致，没有本地改动；
+# make_patch.ps1 的 $excludeDirs 本来就把 edit 排除在补丁之外，代码里也没有引用。
+# 要用的时候重取即可（hiwara/sync_upstream.py 拉上游 zip 里就有），
+# 不必让 git 历史永久背着这 57 MB。
+hiwara/edit/
+
+# hiwara-endpoints/ 是独立的公开仓库（GitHub Actions 每小时采集 iwara 边缘主机的
+# DNS 快照）。它有自己的 .git 与远端（H-60656/hiwara-endpoints），不该作为
+# site-bridge 的一部分被跟踪 —— 那会变成一个没有 .gitmodules 的半吊子 submodule。
+hiwara-endpoints/

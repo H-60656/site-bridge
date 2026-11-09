@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/logo-square_2.0.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hiwara</title>
+  <style>
+    body {
+      margin: 0;
+      background-color: #fafafa;
+    }
+
+    #app {
+      min-height: 100vh;
+    }
+
+    /* 启动遮罩层 */
+    #loading {
+      background-color: #fafafa;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 9999;
+      overflow: hidden;
+    }
+
+    #loading.fade{
+      opacity: 0;
+      transition: opacity 0.1s ease-in-out;
+    }
+
+    #loading.hidden {
+      display: none;
+    }
+
+    #loading-content {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 100px;
+      transform: translateY(170px);
+      /* 纯位移配合普通的 ease-out */
+      animation: jumpOutY 0.8s ease-out forwards;
+    }
+
+    @keyframes jumpOutY {
+      0% {
+        transform: translateY(170px);
+      }
+
+      /* 30%的时间就到达最高点，体现起跳的爆发力 */
+      30% {
+        transform: translateY(-25px);
+      }
+
+      /* 30%到55%的时间都在下落，模拟重力带来的滞空感 */
+      55% {
+        transform: translateY(5px);
+        /* 故意掉到比0还低一点，像真实落地 */
+      }
+
+      /* 落地后的微小二次弹跳 */
+      72% {
+        transform: translateY(-5px);
+      }
+
+      85% {
+        transform: translateY(2px);
+      }
+
+      100% {
+        transform: translateY(0);
+      }
+    }
+
+
+
+    #loading-logo-wrapper {
+      width: 65px;
+      height: 65px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    #loading-logo-img {
+      width: calc(100% + 40px);
+      height: calc(100% + 40px);
+    }
+
+    @font-face {
+      font-family: 'riwenlogo';
+      /* 优先使用相对路径（Android assets目录） */
+      src: url('/fonts/riwenlogo.ttf') format('truetype');
+      font-weight: normal;
+      font-style: normal;
+    }
+
+    #loading-title {
+      font-family: 'riwenlogo';
+      font-size: 1.6rem;
+      line-height: 1.6rem;
+      color: #414141;
+      width: 110px;
+      text-align: right;
+    }
+
+    /* 暗黑模式 - 适配系统暗色主题 */
+    @media (prefers-color-scheme: dark) {
+      body {
+        background-color: #121212;
+      }
+
+      #loading {
+        background-color: #121212;
+      }
+
+      #loading-logo-wrapper {
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+      }
+
+      #loading-title {
+        color: #B0B0B0;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div id="loading">
+    <div id="loading-content">
+      <div id="loading-logo-wrapper">
+        <img id="loading-logo-img" src="/logo-square_2.0.svg" alt="">
+      </div>
+      <div id="loading-title">Hiwara</div>
+    </div>
+  </div>
+  <div id="app"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+
+</html>

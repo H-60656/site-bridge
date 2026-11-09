@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [`aegis/plans/2026-10-08-site-abstraction.md`](aegis/plans/2026-10-08-site-abstraction.md) | 把「一个 pixiv 单体」拆成「框架 `site_bridge/` + 同级接口项目」的分层计划：Site 契约、扩展机制、路由隔离、分享包。含后续加 `asmr_one/` `ehviewer/` `github/` 的落地记录，以及 `pornhub/` 试验站点的整体退役决定（第 17 节） | 已完成 |
 | [`aegis/plans/2026-10-17-http-range-resume.md`](aegis/plans/2026-10-17-http-range-resume.md) | 让每个会吐字节的接口都支持 HTTP Range：上游支持的透传、只能整包取的本地切片（`site_bridge/ranges.py`） | 已完成 |
-| [`hiwara-fold-in.md`](hiwara-fold-in.md) | 把 `hiwara/`（工具型子项目）纳入整理的记录与后续清单：登记与归属、进版本控制的 470 个文件与行尾/二进制踩坑、`edit/` 为什么不入库、还差的 CI 三项、工具链搬家、以及四条「不建议做」 | 第 0～3 步已完成，CI 三项待执行 |
+| [`hiwara-fold-in.md`](hiwara-fold-in.md) | 把 `hiwara/`（工具型子项目）纳入整理的记录与后续清单：登记与归属、进版本控制的 470 个文件与行尾/二进制踩坑、`edit/` 为什么不入库、还差的 CI 三项、工具链搬家、以及四条「不建议做」 | 第 0/1 步已完成（登记、入库），CI 三项待补，第 3 步是可选项 |
 
 ## 读这些文档前需要知道的两件事
 

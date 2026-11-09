@@ -8,3 +8,20 @@
 *.deb  binary
 *.zip  binary
 *.png  binary
+
+# hiwara/ 里的设计稿与字体同样是二进制。其中 .ai 尤其危险：它是 PostScript
+# 包着内嵌二进制流，文件里既有一堆 CRLF（logo_2.0.ai 有 823 个）又有 NUL，
+# 一旦被判成文本做 CRLF↔LF 转换，22 MB 的稿子当场损坏。
+*.ai   binary
+*.psd  binary
+*.xmind binary
+*.jar  binary
+*.ttf  binary
+*.icns binary
+*.ico  binary
+*.jpg  binary
+*.gif  binary
+
+# 上游补丁必须保持 LF：make_patch.ps1 生成它、sync_upstream.py 用它比对。
+# core.autocrlf=true 的机器上若不钉住，检出会变 CRLF，git apply 就对不上了。
+*.patch text eol=lf

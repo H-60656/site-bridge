@@ -1,0 +1,84 @@
+# hiwara 静态检查
+#
+# 只跑「现在就能过」的两道关：eslint 与 vue-tsc。刻意**不挂**以下三项，理由都写在
+# `hiwara/doc/TASKS.md` 的 E 段，简要说：
+#
+#   - `npm run format:check` —— 存量代码从未格式化过（截至 2026-11-08 实测仍有 119 个
+#     文件不合规）。现在挂上去等于每个 PR 都红，最后必然被加 `continue-on-error` 架空。
+#     等一次性格式化单独开一个提交（提交信息标「纯格式化，不含逻辑改动」）之后再挂。
+#   - `cargo clippy` —— 需要 Android NDK 交叉编译环境（BoringSSL 要现编），GitHub
+#     托管 runner 上光装工具链就要十几分钟，性价比不划算。等有自建 runner 再说。
+#   - `cargo test` —— 49 个测试里有一批落盘测试依赖 `std::env::temp_dir()`，当前只在
+#     Windows host 上验证过；换平台前不挂。
+#
+# 也别把这里扩成「构建 APK」：真要出包走 `hiwara/build_android.ps1`。
+name: hiwara 静态检查
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'hiwara/**'
+      - '.github/workflows/hiwara-static-checks.yml'
+  pull_request:
+    paths:
+      - 'hiwara/**'
+      - '.github/workflows/hiwara-static-checks.yml'
+  workflow_dispatch:
+
+# 同一分支的新提交取消上一次还在跑的任务：静态检查是幂等的，旧的那个已经没意义了。
+concurrency:
+  group: hiwara-static-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: hiwara
+
+jobs:
+  lint:
+    name: eslint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 仓库在本机用 v25 验证过；CI 取当前 LTS 即可（ESLint 9 / Vite 6 都支持）
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: hiwara/package-lock.json
+
+      - name: 安装依赖
+        # 用 `npm ci` 而不是 `npm install`：按 lockfile 精确装，避免 CI 悄悄漂移出
+        # 与本地不同的依赖树（本项目历史上有 `eslint` 被拉到 10.x 的坑，见 TASKS.md）。
+        run: npm ci
+
+      - name: eslint
+        # 现状（2026-11-08 实测）：120 个文件，**0 error / 0 warning**，exit 0。
+        # 所有规则除 `vue/no-template-shadow`（不可修，见 eslint.config.mjs 注释）外
+        # 都是 `error` 级 —— 因此这里退出码即判据，任何新违规都会让 CI 立刻变红。
+        # 别再给这条加 `continue-on-error` 或 `|| true`。
+        run: npm run lint
+
+  typecheck:
+    name: vue-tsc
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: hiwara/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查
+        # tsconfig.json 的 strict / noUnusedLocals / noUnusedParameters 全为 true，
+        # 所以这一条同时守着三类问题：类型不安全、未使用的局部变量、未使用的参数。
+        run: npx vue-tsc --noEmit
