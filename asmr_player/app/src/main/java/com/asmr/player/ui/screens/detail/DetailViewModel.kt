@@ -1,0 +1,172 @@
+package com.asmr.player.ui.screens.detail
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.asmr.player.data.repo.AsmrRepository
+import com.asmr.player.data.repo.LibraryRepository
+import com.asmr.player.domain.AudioOrdering
+import com.asmr.player.domain.AudioTrack
+import com.asmr.player.domain.WorkDetail
+import com.asmr.player.domain.friendlyMessage
+import com.asmr.player.download.DownloadManager
+import com.asmr.player.player.PlaybackQueue
+import com.asmr.player.player.PlayerConnection
+import com.asmr.player.util.AppLog
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class DetailUiState(
+    val loading: Boolean = true,
+    val detail: WorkDetail? = null,
+    val error: String? = null,
+    val favoriteStatus: Int? = null,
+    val selectedFolder: String? = null,
+    val selectedVersion: String? = null,
+)
+
+class DetailViewModel(
+    private val workId: Long,
+    private val repository: AsmrRepository,
+    private val library: LibraryRepository,
+    private val downloadManager: DownloadManager,
+    private val playbackQueue: PlaybackQueue,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(DetailUiState())
+    val state: StateFlow<DetailUiState> = _state.asStateFlow()
+
+    private var loadJob: Job? = null
+    private var generation = 0
+
+    val downloadStates: StateFlow<Map<String, Int>> = library.downloads
+        .map { list -> list.associate { it.trackHash to it.state } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    init {
+        load()
+    }
+
+    fun load() {
+        // 与 SearchViewModel / HomeViewModel 一致：取消在途请求并用 generation
+        // 拦截过期结果，快速重试点击时旧结果不能覆盖新结果。
+        loadJob?.cancel()
+        val token = ++generation
+        _state.update { it.copy(loading = true, error = null) }
+        loadJob = viewModelScope.launch {
+            val result = repository.detail(workId)
+            if (token != generation) return@launch
+            result
+                .onSuccess { detail ->
+                    val status = library.findFavorite(workId)?.status
+                    _state.update {
+                        it.copy(loading = false, detail = detail, favoriteStatus = status)
+                    }
+                }
+                .onFailure { throwable ->
+                    val cached = library.offlineDetail(workId)
+                    if (cached != null) {
+                        AppLog.i(
+                            "DETAIL",
+                            "离线详情 work=$workId 轨道=${cached.tracks.size} 原因=${throwable.message}",
+                        )
+                        val status = library.findFavorite(workId)?.status
+                        _state.update {
+                            it.copy(loading = false, detail = cached, favoriteStatus = status)
+                        }
+                    } else {
+                        _state.update {
+                            it.copy(loading = false, error = throwable.friendlyMessage())
+                        }
+                    }
+                }
+        }
+    }
+
+    fun setFavorite(status: Int?) {
+        val detail = _state.value.detail ?: return
+        viewModelScope.launch {
+            if (status == null) {
+                library.removeFavorite(detail.work.id)
+            } else {
+                library.setFavorite(detail.work, detail.tracks.size, status)
+            }
+            _state.update { it.copy(favoriteStatus = status) }
+        }
+    }
+
+    fun selectFolder(folder: String?) {
+        _state.update { it.copy(selectedFolder = folder) }
+    }
+
+    fun selectVersion(version: String?) {
+        _state.update { it.copy(selectedVersion = version) }
+    }
+
+    fun play(track: AudioTrack) {
+        val detail = _state.value.detail ?: return
+        val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, null)
+            .filter { it.versionGroup == track.versionGroup }
+        val index = tracks.indexOfFirst { it.hash == track.hash }.coerceAtLeast(0)
+        startPlayback(tracks, index)
+    }
+
+    fun playAll() {
+        val detail = _state.value.detail ?: return
+        // 全部播放只沿一个版本组连续播放，避免 WAV 播完接着播 MP3 版本。
+        val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, _state.value.selectedVersion)
+        val scoped = if (_state.value.selectedVersion == null) AudioOrdering.bestGroup(tracks) else tracks
+        viewModelScope.launch {
+            val memory = library.resumeTrackOf(detail.work.id)
+            val index = memory?.first
+                ?.let { hash -> scoped.indexOfFirst { it.hash == hash } }
+                ?.takeIf { it >= 0 } ?: 0
+            startPlayback(scoped, index, memory?.second)
+        }
+    }
+
+    fun download(track: AudioTrack) {
+        val detail = _state.value.detail ?: return
+        downloadManager.enqueue(track.copy(nsfw = detail.work.nsfw), detail.work.coverPath, detail.work)
+    }
+
+    fun downloadAll() {
+        val detail = _state.value.detail ?: return
+        val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, _state.value.selectedVersion)
+        downloadManager.enqueueAll(tracks, detail.work.coverPath, detail.work)
+    }
+
+    private fun startPlayback(tracks: List<AudioTrack>, index: Int, startAt: Long? = null) {
+        val detail = _state.value.detail ?: return
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val items = playbackQueue.build(tracks, detail.work.coverPath, detail.work.nsfw)
+            val resume = startAt ?: playbackQueue.resumePosition(tracks[index].hash, tracks[index].workId)
+            PlayerConnection.playQueue(items, index, resume)
+        }
+    }
+
+    companion object {
+        fun visibleTracks(tracks: List<AudioTrack>, folder: String?, version: String? = null): List<AudioTrack> {
+            val scoped = if (folder == null) tracks else tracks.filter { it.folders.firstOrNull() == folder }
+            return if (version == null) scoped else scoped.filter { it.versionGroup == version }
+        }
+
+        fun versionGroups(tracks: List<AudioTrack>): List<String> = tracks.map { it.versionGroup }.distinct()
+
+        fun versionLabel(group: String, tracks: List<AudioTrack>): String {
+            val sample = tracks.firstOrNull { it.versionGroup == group } ?: return group.ifBlank { "默认版本" }
+            val tag = AudioOrdering.tag(sample)
+            return tag.ifBlank { sample.folders.lastOrNull() ?: "默认版本" }
+        }
+
+        fun foldersOf(tracks: List<AudioTrack>): List<String> =
+            tracks.mapNotNull { it.folders.firstOrNull() }.distinct()
+    }
+}

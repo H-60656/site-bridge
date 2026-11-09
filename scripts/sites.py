@@ -348,6 +348,22 @@ SOFTWARE_PROJECTS = (
         # 浏览器 TLS 指纹、edge 主机快照（由 hiwara-endpoints 定时生成）。
         uses_methods=("iwara",),
     ),
+    SoftwareProjectInfo(
+        name="asmr_player",
+        title="ASMR 播放器（Android 客户端）",
+        summary=(
+            "asmr.one 的原生安卓客户端（Kotlin + Compose + Media3 + Room）。接口层内置："
+            "BoringSSL 静态链进 asmr_ech.c 做 TLS 1.3 + ECH，钉 Cloudflare anycast IP，"
+            "DoH 动态种子（6 小时缓存），失败换节点；接口 JSON、封面、音频、离线下载"
+            "共用 127.0.0.1 上的一条本地回环隧道。"
+        ),
+        build_script="asmr_player/gradlew",
+        doc="asmr_player/README.md",
+        # 它把 asmr_one 那一站验证过的四件事搬进了 App：ECH 是必需项（不带 ECH
+        # 一律握手失败）、借道别的 Cloudflare anycast 种子、裸 TCP 探可达再换 IP、
+        # 媒体字节在另一台主机（raw.kiko-play-niptan.one）所以要单独钉。
+        uses_methods=("asmr_one",),
+    ),
 )
 
 SOFTWARE_PROJECTS_BY_NAME = {item.name: item for item in SOFTWARE_PROJECTS}

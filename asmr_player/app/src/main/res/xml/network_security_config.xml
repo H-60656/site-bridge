@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  明文流量策略：
+  - base 允许明文：ECH 隧道是 http://127.0.0.1:<port> 的本机回环，
+    用户也可能把备用接口配成局域网 http://192.168.x.x:8765，这两类都必须放行。
+  - 对上游域名显式禁止明文，防止有人把 baseUrl 填成 http://api.asmr.one 之类的地址时
+    请求裸奔（上游本身只有 HTTPS + ECH 通道）。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">asmr.one</domain>
+        <domain includeSubdomains="true">kiko-play-niptan.one</domain>
+        <domain includeSubdomains="true">cloudflare-ech.com</domain>
+    </domain-config>
+</network-security-config>

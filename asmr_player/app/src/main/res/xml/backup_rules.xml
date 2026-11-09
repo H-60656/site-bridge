@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 11 及以下的备份规则（Android 12+ 见 data_extraction_rules.xml）。
+  说明：
+  - downloads/ 里的音轨体积巨大且与设备存储绑定，本来就不该进云备份。
+  - datastore/ 里存的是下载目录的 SAF 授权 URI，换机后授权不存在，恢复过来只会让下载直接失败。
+  - files/logs/ 是诊断日志，无恢复价值。
+  收藏与历史（databases/）体积很小，保留备份，恢复后文件缺失的下载记录会被 FileSweeper 标为失败。
+-->
+<full-backup-content>
+    <exclude domain="file" path="downloads/" />
+    <exclude domain="file" path="logs/" />
+    <exclude domain="file" path="datastore/" />
+</full-backup-content>

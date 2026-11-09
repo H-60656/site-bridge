@@ -1,0 +1,323 @@
+package com.asmr.player.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.asmr.player.data.remote.BaseUrl
+import com.asmr.player.data.remote.NetworkFactory
+import com.asmr.player.util.AppLog
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "asmr_settings")
+
+/** 从备份 JSON 读浮点数：非法/非数值（optDouble 返回 NaN）一律丢弃，并钳到合法范围。 */
+private fun JSONObject.optFloatIn(name: String, min: Float, max: Float): Float? {
+    if (!has(name)) return null
+    val value = optDouble(name).toFloat()
+    if (value.isNaN() || value.isInfinite()) return null
+    return value.coerceIn(min, max)
+}
+
+/** 从备份 JSON 读整数：只接受数字/数字字符串，拒绝 "x" 之类的脏值。 */
+private fun JSONObject.optIntIn(name: String, min: Int, max: Int): Int? {
+    if (!has(name)) return null
+    val value = when (val raw = opt(name)) {
+        is Number -> raw.toInt()
+        is String -> raw.toIntOrNull() ?: return null
+        else -> return null
+    }
+    return value.coerceIn(min, max)
+}
+
+data class AppSettings(
+    val baseUrl: String = "",
+    val blurNsfw: Boolean = false,
+    val recentSearches: List<String> = emptyList(),
+    val lastSpeed: Float = 1f,
+    val lastRepeatMode: Int = 0,
+    val sleepFade: Boolean = true,
+    val audioQualityFirst: Boolean = true,
+    val floatingLyrics: Boolean = true,
+    val downloadTree: String = "",
+    val systemLyrics: Boolean = false,
+    val subtitleSize: Float = 16f,
+    val subtitleAlpha: Float = 0.85f,
+    val subtitleOffset: Int = 160,
+    // 播放页 ±1s/±0.2s 的歌词时间偏移(ms)，与纵向位置 subtitleOffset(dp) 互不覆盖
+    val subtitleTimingOffset: Int = 0,
+    val subtitleX: Int = 0,
+    val downloadConcurrency: Int = 2,
+    val overlayLocked: Boolean = false,
+    val overlayClickThrough: Boolean = false,
+    val wifiOnlyDownload: Boolean = false,
+    val autoFavoriteStatus: Boolean = false,
+    val subtitleColor: Int = 0xFFF3EC,
+    val strictTls: Boolean = false,
+    val logExportHours: Int = 24,
+    val logRetentionDays: Int = 7,
+)
+
+class SettingsStore(private val context: Context) {
+
+    private object Keys {
+        val BASE_URL = stringPreferencesKey("base_url")
+        val BLUR_NSFW = booleanPreferencesKey("blur_nsfw")
+        val SEARCHES = stringPreferencesKey("recent_searches")
+        val SPEED = floatPreferencesKey("last_speed")
+        val REPEAT = intPreferencesKey("last_repeat")
+        val SLEEP_FADE = booleanPreferencesKey("sleep_fade")
+        val AUDIO_QUALITY = booleanPreferencesKey("audio_quality_first")
+        val FLOATING_LYRICS = booleanPreferencesKey("floating_lyrics")
+        val DOWNLOAD_TREE = stringPreferencesKey("download_tree")
+        val SYSTEM_LYRICS = booleanPreferencesKey("system_lyrics")
+        val SUBTITLE_SIZE = floatPreferencesKey("subtitle_size")
+        val SUBTITLE_ALPHA = floatPreferencesKey("subtitle_alpha")
+        val SUBTITLE_OFFSET = intPreferencesKey("subtitle_offset")
+        val SUBTITLE_TIMING_OFFSET = intPreferencesKey("subtitle_timing_offset")
+        val SUBTITLE_X = intPreferencesKey("subtitle_x")
+        val DOWNLOAD_CONCURRENCY = intPreferencesKey("download_concurrency")
+        val OVERLAY_LOCKED = booleanPreferencesKey("overlay_locked")
+        val OVERLAY_CLICK_THROUGH = booleanPreferencesKey("overlay_click_through")
+        val WIFI_ONLY = booleanPreferencesKey("wifi_only_download")
+        val AUTO_FAVORITE = booleanPreferencesKey("auto_favorite_status")
+        val SUBTITLE_COLOR = intPreferencesKey("subtitle_color")
+        val STRICT_TLS = booleanPreferencesKey("strict_tls")
+        val LOG_EXPORT_HOURS = intPreferencesKey("log_export_hours")
+        val LOG_RETENTION_DAYS = intPreferencesKey("log_retention_days")
+    }
+
+    suspend fun exportMap(): JSONObject {
+        val current = settings.first()
+        return JSONObject().apply {
+            put("baseUrl", current.baseUrl)
+            put("blurNsfw", current.blurNsfw)
+            put("recentSearches", JSONArray().apply { current.recentSearches.forEach { put(it) } })
+            put("lastSpeed", current.lastSpeed.toDouble())
+            put("lastRepeatMode", current.lastRepeatMode)
+            put("sleepFade", current.sleepFade)
+            put("audioQualityFirst", current.audioQualityFirst)
+            put("floatingLyrics", current.floatingLyrics)
+            put("downloadTree", current.downloadTree)
+            put("systemLyrics", current.systemLyrics)
+            put("subtitleSize", current.subtitleSize.toDouble())
+            put("subtitleAlpha", current.subtitleAlpha.toDouble())
+            put("subtitleOffset", current.subtitleOffset)
+            put("subtitleTimingOffset", current.subtitleTimingOffset)
+            put("subtitleX", current.subtitleX)
+            put("downloadConcurrency", current.downloadConcurrency)
+            put("overlayLocked", current.overlayLocked)
+            put("overlayClickThrough", current.overlayClickThrough)
+            put("wifiOnlyDownload", current.wifiOnlyDownload)
+            put("autoFavoriteStatus", current.autoFavoriteStatus)
+            put("subtitleColor", current.subtitleColor)
+            put("strictTls", current.strictTls)
+            put("logExportHours", current.logExportHours)
+            put("logRetentionDays", current.logRetentionDays)
+        }
+    }
+
+    suspend fun importMap(json: JSONObject) {
+        context.dataStore.edit { prefs ->
+            if (json.has("baseUrl")) {
+                val incoming = json.optString("baseUrl")
+                if (incoming.isBlank() || BaseUrl.isValid(incoming)) {
+                    prefs[Keys.BASE_URL] = BaseUrl.normalize(incoming)
+                }
+            }
+            if (json.has("blurNsfw")) prefs[Keys.BLUR_NSFW] = json.optBoolean("blurNsfw")
+            if (json.has("recentSearches")) {
+                val searches = json.optJSONArray("recentSearches")
+                val list = mutableListOf<String>()
+                if (searches != null) {
+                    for (index in 0 until searches.length()) list += searches.optString(index)
+                }
+                prefs[Keys.SEARCHES] = list.joinToString("\u0001")
+            }
+            // 数值字段统一经 optFloatIn/optIntIn：拒绝 NaN / "x" 等脏值，并钳到 UI 允许的合法范围。
+            json.optFloatIn("lastSpeed", 0.5f, 2f)?.let { prefs[Keys.SPEED] = it }
+            json.optIntIn("lastRepeatMode", 0, 2)?.let { prefs[Keys.REPEAT] = it }
+            if (json.has("sleepFade")) prefs[Keys.SLEEP_FADE] = json.optBoolean("sleepFade")
+            if (json.has("audioQualityFirst")) prefs[Keys.AUDIO_QUALITY] = json.optBoolean("audioQualityFirst")
+            if (json.has("floatingLyrics")) prefs[Keys.FLOATING_LYRICS] = json.optBoolean("floatingLyrics")
+            if (json.has("downloadTree")) prefs[Keys.DOWNLOAD_TREE] = json.optString("downloadTree")
+            if (json.has("systemLyrics")) prefs[Keys.SYSTEM_LYRICS] = json.optBoolean("systemLyrics")
+            json.optFloatIn("subtitleSize", 11f, 30f)?.let { prefs[Keys.SUBTITLE_SIZE] = it }
+            json.optFloatIn("subtitleAlpha", 0.3f, 1f)?.let { prefs[Keys.SUBTITLE_ALPHA] = it }
+            json.optIntIn("subtitleOffset", 0, 400)?.let { prefs[Keys.SUBTITLE_OFFSET] = it }
+            json.optIntIn("subtitleTimingOffset", -5_000, 5_000)?.let { prefs[Keys.SUBTITLE_TIMING_OFFSET] = it }
+            json.optIntIn("subtitleX", -200, 200)?.let { prefs[Keys.SUBTITLE_X] = it }
+            json.optIntIn("downloadConcurrency", 1, 5)?.let { prefs[Keys.DOWNLOAD_CONCURRENCY] = it }
+            if (json.has("overlayLocked")) prefs[Keys.OVERLAY_LOCKED] = json.optBoolean("overlayLocked")
+            if (json.has("overlayClickThrough")) prefs[Keys.OVERLAY_CLICK_THROUGH] = json.optBoolean("overlayClickThrough")
+            if (json.has("wifiOnlyDownload")) prefs[Keys.WIFI_ONLY] = json.optBoolean("wifiOnlyDownload")
+            if (json.has("autoFavoriteStatus")) prefs[Keys.AUTO_FAVORITE] = json.optBoolean("autoFavoriteStatus")
+            if (json.has("subtitleColor")) prefs[Keys.SUBTITLE_COLOR] = json.optInt("subtitleColor")
+            if (json.has("strictTls")) prefs[Keys.STRICT_TLS] = json.optBoolean("strictTls")
+            json.optIntIn("logExportHours", 1, 168)?.let { prefs[Keys.LOG_EXPORT_HOURS] = it }
+            json.optIntIn("logRetentionDays", 1, 90)?.let { prefs[Keys.LOG_RETENTION_DAYS] = it }
+        }
+    }
+
+    val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        AppSettings(
+            baseUrl = prefs[Keys.BASE_URL].orEmpty(),
+            blurNsfw = prefs[Keys.BLUR_NSFW] ?: false,
+            recentSearches = prefs[Keys.SEARCHES]
+                ?.split(SEPARATOR)
+                ?.filter { it.isNotBlank() }
+                .orEmpty(),
+            lastSpeed = prefs[Keys.SPEED] ?: 1f,
+            lastRepeatMode = prefs[Keys.REPEAT] ?: 0,
+            sleepFade = prefs[Keys.SLEEP_FADE] ?: true,
+            audioQualityFirst = prefs[Keys.AUDIO_QUALITY] ?: true,
+            floatingLyrics = prefs[Keys.FLOATING_LYRICS] ?: true,
+            downloadTree = prefs[Keys.DOWNLOAD_TREE].orEmpty(),
+            systemLyrics = prefs[Keys.SYSTEM_LYRICS] ?: false,
+            subtitleSize = prefs[Keys.SUBTITLE_SIZE] ?: 16f,
+            subtitleAlpha = prefs[Keys.SUBTITLE_ALPHA] ?: 0.85f,
+            subtitleOffset = prefs[Keys.SUBTITLE_OFFSET] ?: 160,
+            subtitleTimingOffset = prefs[Keys.SUBTITLE_TIMING_OFFSET] ?: 0,
+            subtitleX = prefs[Keys.SUBTITLE_X] ?: 0,
+            downloadConcurrency = prefs[Keys.DOWNLOAD_CONCURRENCY] ?: 2,
+            overlayLocked = prefs[Keys.OVERLAY_LOCKED] ?: false,
+            overlayClickThrough = prefs[Keys.OVERLAY_CLICK_THROUGH] ?: false,
+            wifiOnlyDownload = prefs[Keys.WIFI_ONLY] ?: false,
+            autoFavoriteStatus = prefs[Keys.AUTO_FAVORITE] ?: false,
+            subtitleColor = prefs[Keys.SUBTITLE_COLOR] ?: 0xFFF3EC,
+            strictTls = prefs[Keys.STRICT_TLS] ?: false,
+            logExportHours = prefs[Keys.LOG_EXPORT_HOURS] ?: 24,
+            logRetentionDays = prefs[Keys.LOG_RETENTION_DAYS] ?: 7,
+        )
+    }
+
+    val baseUrl: Flow<String> = settings.map { it.baseUrl }
+
+    suspend fun setLogExportHours(value: Int) {
+        context.dataStore.edit { it[Keys.LOG_EXPORT_HOURS] = value.coerceIn(1, 168) }
+    }
+
+    suspend fun setLogRetentionDays(value: Int) {
+        context.dataStore.edit { it[Keys.LOG_RETENTION_DAYS] = value.coerceIn(1, 90) }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppLog.cleanup(value) }
+    }
+
+    suspend fun setBaseUrl(url: String) {
+        val normalized = BaseUrl.normalize(url)
+        require(url.isBlank() || BaseUrl.isValid(normalized)) { "地址格式不正确" }
+        context.dataStore.edit { it[Keys.BASE_URL] = normalized }
+        NetworkFactory.clear()
+    }
+
+    suspend fun setBlurNsfw(value: Boolean) {
+        context.dataStore.edit { it[Keys.BLUR_NSFW] = value }
+    }
+
+    suspend fun setAudioQualityFirst(value: Boolean) {
+        context.dataStore.edit { it[Keys.AUDIO_QUALITY] = value }
+    }
+
+    suspend fun setFloatingLyrics(value: Boolean) {
+        context.dataStore.edit { it[Keys.FLOATING_LYRICS] = value }
+    }
+
+    suspend fun setSubtitleSize(value: Float) {
+        context.dataStore.edit { it[Keys.SUBTITLE_SIZE] = value }
+    }
+
+    suspend fun setSubtitleAlpha(value: Float) {
+        context.dataStore.edit { it[Keys.SUBTITLE_ALPHA] = value }
+    }
+
+    suspend fun setOverlayLocked(value: Boolean) {
+        context.dataStore.edit { it[Keys.OVERLAY_LOCKED] = value }
+    }
+
+    suspend fun setOverlayClickThrough(value: Boolean) {
+        context.dataStore.edit { it[Keys.OVERLAY_CLICK_THROUGH] = value }
+    }
+
+    suspend fun setDownloadConcurrency(value: Int) {
+        context.dataStore.edit { it[Keys.DOWNLOAD_CONCURRENCY] = value }
+    }
+
+    suspend fun setSubtitleX(value: Int) {
+        context.dataStore.edit { it[Keys.SUBTITLE_X] = value }
+    }
+
+    suspend fun setSubtitleOffset(value: Int) {
+        context.dataStore.edit { it[Keys.SUBTITLE_OFFSET] = value }
+    }
+
+    suspend fun setSubtitleTimingOffset(value: Int) {
+        context.dataStore.edit { it[Keys.SUBTITLE_TIMING_OFFSET] = value }
+    }
+
+    suspend fun setSystemLyrics(value: Boolean) {
+        context.dataStore.edit { it[Keys.SYSTEM_LYRICS] = value }
+    }
+
+    suspend fun setDownloadTree(uri: String) {
+        context.dataStore.edit { it[Keys.DOWNLOAD_TREE] = uri }
+    }
+
+    suspend fun setWifiOnlyDownload(value: Boolean) {
+        context.dataStore.edit { it[Keys.WIFI_ONLY] = value }
+    }
+
+    suspend fun setStrictTls(value: Boolean) {
+        context.dataStore.edit { it[Keys.STRICT_TLS] = value }
+    }
+
+    suspend fun setSubtitleColor(value: Int) {
+        context.dataStore.edit { it[Keys.SUBTITLE_COLOR] = value }
+    }
+
+    suspend fun setAutoFavoriteStatus(value: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_FAVORITE] = value }
+    }
+
+    suspend fun setSleepFade(value: Boolean) {
+        context.dataStore.edit { it[Keys.SLEEP_FADE] = value }
+    }
+
+    suspend fun rememberSpeed(value: Float) {
+        context.dataStore.edit { it[Keys.SPEED] = value }
+    }
+
+    suspend fun rememberRepeatMode(value: Int) {
+        context.dataStore.edit { it[Keys.REPEAT] = value }
+    }
+
+    suspend fun pushSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.SEARCHES]
+                ?.split(SEPARATOR)
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            val next = (listOf(clean) + current.filterNot { it.equals(clean, ignoreCase = true) })
+                .take(MAX_SEARCH_HISTORY)
+            prefs[Keys.SEARCHES] = next.joinToString(SEPARATOR)
+        }
+    }
+
+    suspend fun clearSearches() {
+        context.dataStore.edit { it.remove(Keys.SEARCHES) }
+    }
+
+    companion object {
+        private const val SEPARATOR = "\u0001"
+        private const val MAX_SEARCH_HISTORY = 10
+    }
+}

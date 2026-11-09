@@ -6,14 +6,18 @@ venv/
 tokens.json
 
 # 离线 wheel 包（pip download -d wheels 生成的目录，体积大、随项目拷贝即可，不入库）
-wheels/
-pip-wheels/
+# 注意所有路径都要锚定到项目根（前导 /）：不锚定的 data/ 会连
+# asmr_player/.../com/asmr/player/data/ 这种源码包一起忽略掉。
+/wheels/
+/pip-wheels/
 
 # 本机自检截图等临时产物
-web-check.png
+/web-check.png
 
 # 个人数据目录（凭据 / 阅读历史 / 下载记录 / 收藏台账 / 页面配置；换机直接拷这个目录，不必入库）
-data/
+# 必须锚定到项目根：不锚定的 data/ 会连带忽略 asmr_player 里
+# app/src/main/java/com/asmr/player/data/ 这整个源码包（25 个 .kt 会凭空消失）。
+/data/
 
 # 阅读历史（个人使用，跟着项目目录走，但不必入库）
 history.jsonl
@@ -27,7 +31,7 @@ site_bridge_server_test_tokens.json
 *_test_tokens.json
 
 # 分享打包产物（用 README「打包与移植」里的命令随时重新生成）
-dist/
+/dist/
 
 # 开发时的临时探针、中间报告、离线 wheel 与本机构建缓存（不入库）。
 # 注意：_scratch/ 不能整体随手删 —— _scratch/toolchain/ 是 hiwara/build_android.ps1
@@ -59,6 +63,22 @@ hiwara/*.log
 # 要用的时候重取即可（hiwara/sync_upstream.py 拉上游 zip 里就有），
 # 不必让 git 历史永久背着这 57 MB。
 hiwara/edit/
+
+# asmr_player/ 是 asmr.one 的 Android 客户端子项目（源码入库，重物不入库）。
+# 下面这两个是**预编译的 BoringSSL 静态库**：libcrypto.a 31 MB + libssl.a 11 MB，
+# 占这个子项目全部体积的 93%。它们是 arm64-v8a 专用的构建产物，任何一台装了
+# NDK 27 + Go 的机器都能照 asmr_player/README.md 第四节的命令重编出来，
+# 不必让 git 历史永久背着这 41 MB。
+asmr_player/app/src/main/cpp/libs/
+
+# 安卓构建产物与本机私有配置（gradle 生成物、SDK 路径、IDE 状态）。
+asmr_player/build/
+asmr_player/app/build/
+asmr_player/.gradle/
+asmr_player/local.properties
+asmr_player/.idea/
+asmr_player/*.iml
+asmr_player/.kotlin/
 
 # hiwara-endpoints/ 是独立的公开仓库（GitHub Actions 每小时采集 iwara 边缘主机的
 # DNS 快照）。它有自己的 .git 与远端（H-60656/hiwara-endpoints），不该作为

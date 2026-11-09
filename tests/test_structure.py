@@ -79,17 +79,25 @@ class RegistryTestCase(unittest.TestCase):
             self.assertEqual(site.path, PROJECT_ROOT / site.name)
 
     def test_software_and_external_projects_declare_what_makes_them_projects(self):
-        self.assertEqual(
-            [item.name for item in sites.SOFTWARE_PROJECTS], ["hiwara"]
-        )
-        software = sites.SOFTWARE_PROJECTS_BY_NAME["hiwara"]
-        # 软件子项目不是接口项目：它没有 run.py，也不该进分享包。
-        self.assertNotIn("run.py", software.build_script)
-        self.assertTrue(software.upstream.startswith("https://"))
-        # 它消费的是方法卡，所以 uses_methods 只能填 SITES 里有的站点名。
-        self.assertTrue(software.uses_methods)
-        for name in software.uses_methods:
-            self.assertIn(name, sites.SITES_BY_NAME)
+        # 软件子项目：至少一条、名字不重复、摘要非空，且消费的方法卡都登记过。
+        self.assertTrue(sites.SOFTWARE_PROJECTS)
+        names = [item.name for item in sites.SOFTWARE_PROJECTS]
+        self.assertEqual(len(names), len(set(names)))
+        for software in sites.SOFTWARE_PROJECTS:
+            self.assertTrue(software.title, software.name)
+            self.assertTrue(software.summary, software.name)
+            # 软件子项目不是接口项目：它没有 run.py，也不该进分享包。
+            self.assertNotIn("run.py", software.build_script, software.name)
+            # upstream 可以空（本项目自己维护的软件），写了就必须是 URL。
+            if software.upstream:
+                self.assertTrue(
+                    software.upstream.startswith("https://"), software.name
+                )
+            # 它消费的是方法卡，所以 uses_methods 只能填 SITES 里有的站点名。
+            for name in software.uses_methods:
+                self.assertIn(name, sites.SITES_BY_NAME, software.name)
+        # hiwara 与 asmr_player 是当前仅有的两个，别在改名时悄悄漏掉一个。
+        self.assertEqual(set(names), {"hiwara", "asmr_player"})
 
         self.assertEqual(
             [item.name for item in sites.EXTERNAL_PROJECTS], ["hiwara-endpoints"]
@@ -107,11 +115,14 @@ class RegistryTestCase(unittest.TestCase):
         软件子项目与独立仓库都是「可能不在」的 —— 分享包里没有，别人 clone
         了只关心接口服务时也可能没拉。登记的路径写错（改名、挪走）才是要报的
         错误，而那种情况一定是「目录在、文件不在」，所以只在目录存在时才断言。
+        空串表示「这一项没有」（例如自己维护的软件没有同步脚本）。
         """
         for software in sites.SOFTWARE_PROJECTS:
             if not (PROJECT_ROOT / software.name).is_dir():
                 continue
             for rel in (software.sync_script, software.build_script, software.doc):
+                if not rel:
+                    continue
                 self.assertTrue((PROJECT_ROOT / rel).is_file(), rel)
 
         for ext in sites.EXTERNAL_PROJECTS:

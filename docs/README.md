@@ -19,6 +19,20 @@
 | [`methods/ehviewer.md`](methods/ehviewer.md) | E-Hentai | 按 TLS ClientHello 明文 SNI 封锁、与 IP 无关，只能强制 HTTP/3 |
 | [`methods/github.md`](methods/github.md) | GitHub | 四道关一道都没设，真正的墙是配额（对照组） |
 
+## 软件子项目：方法最后落到的地方
+
+接口项目是验证载体，**软件子项目才是落点**：它们消费上面验证过的结论，做成给人用的软件，
+不 import 框架、不挂路由、不进分享包。登记在 `scripts/sites.py` 的 `SOFTWARE_PROJECTS`，
+用 `uses_methods` 说清消费哪几站的方法 —— `check_boundary.py` 会核对那几站真的登记过、
+方法卡也真的在。
+
+| 目录 | 是什么 | 消费方法 | 文档 |
+| --- | --- | --- | --- |
+| [`../hiwara/`](../hiwara/README-site-bridge.md) | Tauri Android 客户端（iwara.tv） | `iwara` —— 种子 IP 池 + 探测换 IP、浏览器 TLS 指纹、边缘主机快照 | [`hiwara-fold-in.md`](hiwara-fold-in.md)（整理记录）+ `hiwara/README-site-bridge.md`（构建） |
+| [`../asmr_player/`](../asmr_player/README.md) | ASMR 播放器 Android 客户端（asmr.one） | `asmr_one` —— ECH 是必需项、借道别的 CF anycast、裸 TCP 探可达再换 IP、媒体字节在另一台主机 | `asmr_player/README.md`（构建 / 已知限制 / 变更日志） |
+
+两者的构建环境与已知限制都写在自己的 README 里，不在这个目录重复。
+
 ## 计划与记录
 
 | 路径 | 内容 | 状态 |

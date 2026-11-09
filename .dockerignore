@@ -6,6 +6,8 @@
 #   _scratch/          ~5.2 GB  hiwara 的工具链与探针缓存（见 .gitignore 的说明）
 #   hiwara/            ~6.3 GB  Tauri Android 客户端，自带构建流程，不进接口服务镜像
 #   hiwara-endpoints/  ~180 MB  独立公开仓库（自己的 .git 与远端）
+#   asmr_player/       ~44 MB   ASMR 播放器 Android 客户端，同上（其中 41 MB 是
+#                              预编译 BoringSSL，本来也不入库，但 docker 上下文读的是工作区）
 # 排除后上下文约 20 MB 级。
 
 # 凭据与个人数据
@@ -35,6 +37,7 @@ _tmp_tests/
 _scratch/
 hiwara/
 hiwara-endpoints/
+asmr_player/
 
 # OpenSSL 4.x 是按平台架构分目录的：镜像只需要 Linux 版（放进
 # openssl-libs/linux-x86_64/ 才会被下面的 COPY 一起带进镜像），另外两份白占体积。

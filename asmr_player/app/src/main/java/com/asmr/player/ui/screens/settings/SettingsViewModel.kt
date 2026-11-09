@@ -1,0 +1,293 @@
+package com.asmr.player.ui.screens.settings
+
+import android.net.Uri
+import android.widget.Toast
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.asmr.player.AsmrApp
+import com.asmr.player.data.backup.BackupManager
+import com.asmr.player.data.prefs.SettingsStore
+import com.asmr.player.data.remote.BaseUrl
+import com.asmr.player.data.remote.NetworkFactory
+import com.asmr.player.data.repo.LibraryRepository
+import com.asmr.player.domain.friendlyMessage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+
+data class SettingsUiState(
+    val draftBaseUrl: String = "",
+    val testing: Boolean = false,
+    val saving: Boolean = false,
+    val testMessage: String? = null,
+    val testOk: Boolean? = null,
+    val blurNsfw: Boolean = false,
+    val sleepFade: Boolean = true,
+    val audioQualityFirst: Boolean = true,
+    val floatingLyrics: Boolean = true,
+    val downloadTree: String = "",
+    val systemLyrics: Boolean = false,
+    val subtitleSize: Float = 16f,
+    val subtitleAlpha: Float = 0.85f,
+    val subtitleOffset: Int = 160,
+    val subtitleX: Int = 0,
+    val downloadConcurrency: Int = 2,
+    val overlayLocked: Boolean = false,
+    val overlayClickThrough: Boolean = false,
+    val wifiOnlyDownload: Boolean = false,
+    val autoFavoriteStatus: Boolean = false,
+    val subtitleColor: Int = 0xFFF3EC,
+    val strictTls: Boolean = false,
+    val logExportHours: Int = 24,
+    val logRetentionDays: Int = 7,
+)
+
+class SettingsViewModel(
+    private val settings: SettingsStore,
+    private val library: LibraryRepository,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(SettingsUiState())
+    val state: StateFlow<SettingsUiState> = _state.asStateFlow()
+
+    /** 上一次从持久化同步到输入框的值，用来判断用户是否正在编辑。 */
+    private var syncedBaseUrl: String = ""
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            BackupManager.export(AsmrApp.instance, uri)
+                .onSuccess { Toast.makeText(AsmrApp.instance, it, Toast.LENGTH_LONG).show() }
+                .onFailure { Toast.makeText(AsmrApp.instance, "导出失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    fun exportLog(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val hours = settings.settings.first().logExportHours
+                    val text = com.asmr.player.util.AppLog.dump(hours)
+                    AsmrApp.instance.contentResolver.openOutputStream(uri)?.use {
+                        it.write(text.toByteArray())
+                    } ?: throw java.io.IOException("无法写入")
+                    hours to text.length
+                }.let { (hours, length) ->
+                    "日志已导出（最近 $hours 小时，$length 字符）"
+                }
+            }.onSuccess { Toast.makeText(AsmrApp.instance, it, Toast.LENGTH_LONG).show() }
+                .onFailure { Toast.makeText(AsmrApp.instance, "导出日志失败：${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            BackupManager.importMerge(AsmrApp.instance, uri)
+                .onSuccess { Toast.makeText(AsmrApp.instance, it, Toast.LENGTH_LONG).show() }
+                .onFailure { Toast.makeText(AsmrApp.instance, "导入失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    val downloadedBytes: StateFlow<Long> = library.downloadedBytes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
+    init {
+        viewModelScope.launch {
+            settings.settings.collect { value ->
+                val stored = BaseUrl.display(value.baseUrl)
+                _state.update { current ->
+                    current.copy(
+                        // 只有输入框还停留在上次同步值（用户没动过）时才覆盖，
+                        // 否则用户正在编辑的内容会被持久化流冲掉。
+                        draftBaseUrl = if (current.draftBaseUrl == syncedBaseUrl) stored else current.draftBaseUrl,
+                        blurNsfw = value.blurNsfw,
+                        sleepFade = value.sleepFade,
+                        audioQualityFirst = value.audioQualityFirst,
+                        floatingLyrics = value.floatingLyrics,
+                        downloadTree = value.downloadTree,
+                        systemLyrics = value.systemLyrics,
+                        subtitleSize = value.subtitleSize,
+                        subtitleAlpha = value.subtitleAlpha,
+                        subtitleOffset = value.subtitleOffset,
+                        subtitleX = value.subtitleX,
+                        downloadConcurrency = value.downloadConcurrency,
+                        overlayLocked = value.overlayLocked,
+                        overlayClickThrough = value.overlayClickThrough,
+                        wifiOnlyDownload = value.wifiOnlyDownload,
+                        autoFavoriteStatus = value.autoFavoriteStatus,
+                        subtitleColor = value.subtitleColor,
+                        strictTls = value.strictTls,
+                        logExportHours = value.logExportHours,
+                        logRetentionDays = value.logRetentionDays,
+                    )
+                }
+                // 只有在确实把持久化值写进输入框时才推进同步基准。
+                if (_state.value.draftBaseUrl == stored) syncedBaseUrl = stored
+            }
+        }
+    }
+
+    fun onDraftChange(value: String) {
+        _state.update { it.copy(draftBaseUrl = value, testMessage = null, testOk = null) }
+    }
+
+    fun testConnection() {
+        val draft = BaseUrl.normalize(_state.value.draftBaseUrl)
+        if (!BaseUrl.isUsable(draft)) {
+            _state.update { it.copy(testMessage = "请填一个形如 http://192.168.1.10:8765 的地址", testOk = false) }
+            return
+        }
+        _state.update { it.copy(testing = true, testMessage = null, testOk = null) }
+        viewModelScope.launch {
+            val result = runCatching {
+                val api = NetworkFactory.api(draft)
+                val health = api.health()
+                if (!health.ok) throw IllegalStateException("接口服务返回异常")
+                api.works(1)
+            }
+            result.onSuccess { page ->
+                _state.update {
+                    it.copy(
+                        testing = false,
+                        testOk = true,
+                        testMessage = "备用接口可用 · 返回 ${page.works.size} 个作品",
+                    )
+                }
+            }.onFailure { throwable ->
+                _state.update {
+                    it.copy(testing = false, testOk = false, testMessage = throwable.friendlyMessage())
+                }
+            }
+        }
+    }
+
+    fun save() {
+        val draft = BaseUrl.normalize(_state.value.draftBaseUrl)
+        if (draft.isNotEmpty() && !BaseUrl.isUsable(draft)) {
+            _state.update { it.copy(testMessage = "地址格式不对，示例：http://192.168.1.10:8765", testOk = false) }
+            return
+        }
+        _state.update { it.copy(saving = true) }
+        viewModelScope.launch {
+            settings.setBaseUrl(draft)
+            val stored = settings.baseUrl.first()
+            _state.update {
+                it.copy(
+                    saving = false,
+                    draftBaseUrl = BaseUrl.display(stored),
+                    testOk = true,
+                    testMessage = if (stored.isBlank()) {
+                        "已清空备用接口，只走内置直连"
+                    } else {
+                        "已保存 ${BaseUrl.display(stored)}"
+                    },
+                )
+            }
+        }
+    }
+
+    fun setAudioQualityFirst(value: Boolean) {
+        _state.update { it.copy(audioQualityFirst = value) }
+        viewModelScope.launch { settings.setAudioQualityFirst(value) }
+    }
+
+    fun setFloatingLyrics(value: Boolean) {
+        _state.update { it.copy(floatingLyrics = value) }
+        viewModelScope.launch { settings.setFloatingLyrics(value) }
+    }
+
+    fun setSubtitleSize(value: Float) {
+        _state.update { it.copy(subtitleSize = value) }
+        viewModelScope.launch { settings.setSubtitleSize(value) }
+    }
+
+    fun setSubtitleAlpha(value: Float) {
+        _state.update { it.copy(subtitleAlpha = value) }
+        viewModelScope.launch { settings.setSubtitleAlpha(value) }
+    }
+
+    fun setOverlayLocked(value: Boolean) {
+        _state.update { it.copy(overlayLocked = value) }
+        viewModelScope.launch { settings.setOverlayLocked(value) }
+    }
+
+    fun setOverlayClickThrough(value: Boolean) {
+        _state.update { it.copy(overlayClickThrough = value) }
+        viewModelScope.launch { settings.setOverlayClickThrough(value) }
+    }
+
+    fun setLogExportHours(value: Int) {
+        _state.update { it.copy(logExportHours = value) }
+        viewModelScope.launch { settings.setLogExportHours(value) }
+    }
+
+    fun setLogRetentionDays(value: Int) {
+        _state.update { it.copy(logRetentionDays = value) }
+        viewModelScope.launch { settings.setLogRetentionDays(value) }
+    }
+
+    fun setDownloadConcurrency(value: Int) {
+        _state.update { it.copy(downloadConcurrency = value) }
+        viewModelScope.launch { settings.setDownloadConcurrency(value) }
+    }
+
+    fun setSubtitleX(value: Int) {
+        _state.update { it.copy(subtitleX = value) }
+        viewModelScope.launch { settings.setSubtitleX(value) }
+    }
+
+    fun setSubtitleOffset(value: Int) {
+        _state.update { it.copy(subtitleOffset = value) }
+        viewModelScope.launch { settings.setSubtitleOffset(value) }
+    }
+
+    fun setSystemLyrics(value: Boolean) {
+        _state.update { it.copy(systemLyrics = value) }
+        viewModelScope.launch { settings.setSystemLyrics(value) }
+    }
+
+    fun setDownloadTree(uri: String) {
+        _state.update { it.copy(downloadTree = uri) }
+        viewModelScope.launch { settings.setDownloadTree(uri) }
+    }
+
+    fun setBlurNsfw(value: Boolean) {
+        _state.update { it.copy(blurNsfw = value) }
+        viewModelScope.launch { settings.setBlurNsfw(value) }
+    }
+
+    fun setWifiOnlyDownload(value: Boolean) = viewModelScope.launch {
+        _state.update { it.copy(wifiOnlyDownload = value) }
+        settings.setWifiOnlyDownload(value)
+    }
+
+    fun setStrictTls(value: Boolean) = viewModelScope.launch {
+        _state.update { it.copy(strictTls = value) }
+        settings.setStrictTls(value)
+    }
+
+    fun setSubtitleColor(value: Int) = viewModelScope.launch {
+        _state.update { it.copy(subtitleColor = value) }
+        settings.setSubtitleColor(value)
+    }
+
+    fun setAutoFavoriteStatus(value: Boolean) = viewModelScope.launch {
+        _state.update { it.copy(autoFavoriteStatus = value) }
+        settings.setAutoFavoriteStatus(value)
+    }
+
+    fun setSleepFade(value: Boolean) {
+        _state.update { it.copy(sleepFade = value) }
+        viewModelScope.launch { settings.setSleepFade(value) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch { library.clearHistory() }
+    }
+}

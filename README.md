@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | **方法层** | [`DIRECT.md`](DIRECT.md) + [`docs/methods/`](docs/methods/README.md)（一站一张卡） | 四层手段（DNS / IP / TLS / 应用）怎么选、怎么验证；每一站的阻塞形态与可复用结论 |
 | **验证载体** | `site_bridge/` + 五个接口项目 | 把方法写成**能跑的代码**与**能回归的测试**，证明这条路今天仍然通；顺手就是一套自托管 HTTP 接口服务 |
-| **软件子项目** | `hiwara/`（Android 客户端）与后续条目 | 真正给人用的软件：消费上面验证过的结论，不 import 框架、不挂路由、不进分享包 |
+| **软件子项目** | `hiwara/`、`asmr_player/`（两个 Android 客户端）与后续条目 | 真正给人用的软件：消费上面验证过的结论，不 import 框架、不挂路由、不进分享包 |
 
 每张方法卡都有可执行的对照物：卡上写的每个结论，背后都有对应代码与离线单测。链路一变
 先跑单测——分得清是「方法失效了」还是「自己记错了」，这是留下这一层的唯一理由。
@@ -48,6 +48,16 @@ Pixiv 官方 App API（`app-api.pixiv.net`）调用方式（请求签名、OAuth
 > 重取即可；其余整理细节见 [`docs/hiwara-fold-in.md`](docs/hiwara-fold-in.md)。
 >
 > 它配套一个**独立公开仓库** [`hiwara-endpoints`](https://github.com/H-60656/hiwara-endpoints)：GitHub Actions 定时在境外扫 iwara 视频、抽出用到的边缘主机（花名 CDN）、解析并逐台验活，发布成 `endpoints.json`（每小时两轮 cron；GitHub 自带调度常不准时，故另有 `cron/cloudflare/` Worker 定时触发 `workflow_dispatch` 兜底）。App 启动时拉下来灌进 DNS 缓存，省掉逐台现查 DoT。那个仓库有自己的 `.git`，因此被本仓库 `.gitignore` 排除。
+>
+> 另一个**软件子项目 `asmr_player/`**：ASMR 播放器的 Android 客户端（Kotlin + Compose + Media3）。
+> 它把 asmr.one 那一站验证过的四件事搬进了 App：**ECH 是必需项**（Android 自带的 Conscrypt/OkHttp
+> 没有 ECH 入口，所以用 native BoringSSL + JNI 自己发 ClientHello）、**借道别的 Cloudflare anycast
+> 种子**（本站边缘 IP 被 IP 级阻断）、**裸 TCP 探可达再换 IP**、**媒体字节在另一台主机**
+> （`raw.kiko-play-niptan.one`，要单独钉）。同样**不是**接口项目：没有 `run.py`、不 import 框架、
+> 不挂路由、不进分享包（登记在 `SOFTWARE_PROJECTS` 里，`uses_methods=("asmr_one",)`）。源码入库，
+> 但 `app/src/main/cpp/libs/` 那两份预编译 BoringSSL 静态库（41 MB，占该子项目 93%）刻意不入库 ——
+> 任何装了 NDK 27 + Go 的机器都能照 `asmr_player/README.md` 第四节重编；构建说明、已知限制
+> （只打 arm64-v8a、未在真机跑过等）都在那份 README 里。
 
 ## 目录
 
@@ -456,6 +466,17 @@ site-bridge/
 │   ├── cron/cloudflare/              定时触发 workflow_dispatch 的 Worker（GitHub 自带 cron 不准时时的兜底）
 │   ├── scripts/collect.py             采集脚本（纯标准库；TLS1.3-only + ALPN h1 + Referer/X-Site 才能过 Cloudflare）
 │   └── endpoints.json                 产物：30 台边缘主机的「主机名 → 地址」映射（被 hiwara 的 snapshot.rs 拉取）
+├── asmr_player/                        软件子项目：ASMR 播放器 Android 客户端（同样无 run.py、不进分享包）
+│   ├── README.md         构建步骤 / 已知限制 / 目录说明（版本号与变更日志都在这里）
+│   ├── app/src/main/cpp/ 内置接口层：asmr_ech.c（BoringSSL + JNI：TLS1.3 + ECH + HTTP/1.1 + Range）
+│   │   ├── boringssl/include/  BoringSSL 头文件（入库）
+│   │   └── libs/arm64-v8a/     预编译 libssl.a + libcrypto.a（41 MB，**刻意不入库**，照 README 第四节重编）
+│   └── app/src/main/java/com/asmr/player/
+│       ├── data/remote/  EchTunnel（本地回环隧道 + 节点并行竞速）/ Upstream（CF 节点池）/ SeedProvider（DoH 种子）
+│       ├── data/local/   Room：收藏 / 历史 / 下载          data/repo/  直连 + 备用接口路由
+│       ├── player/       PlaybackService（Media3）/ 队列 / 睡眠定时
+│       ├── download/     前台下载服务与存储落盘
+│       └── ui/           Compose 界面：home / search / detail / player / library / settings
 ├── site_bridge/                       框架（启动 / 配置 / 环境自检 / 扩展机制 / 导航页；不含任何站点知识）
 │   ├── __main__.py     项目导航：列出接口项目与扩展、选一个再启动（`python -m site_bridge` / `--list`）
 │   ├── site.py         Site 契约（站点交给框架的东西：入口工厂、标题、配置类、自检钩子）
@@ -498,7 +519,7 @@ site-bridge/
 │   ├── win32-amd64/    Windows 版（4.0.2）
 │   └── android-arm64/  安卓 / Termux 版（4.0.3）
 ├── examples/                           调用示例（client.py：SiteBridge 通用层 + PixivBridge；curl.sh：按 SITE 分段）
-├── .github/workflows/                  CI：bridge-checks.yml（边界 + 单测 + 打包自检）、hiwara-static-checks.yml（软件子项目自己的）
+├── .github/workflows/                  CI：bridge-checks.yml（边界 + 单测 + 打包自检）、hiwara-static-checks.yml（hiwara 的 eslint + vue-tsc）
 └── scripts/                            自检与打包脚本
     ├── sites.py             构建侧的登记表（唯一事实来源：验证载体 / 扩展 / 软件子项目 / 独立仓库 / 根目录归属）
     ├── check_boundary.py    整理自检（依赖方向 + 出入口布局 + 路由差集 + 注册表↔运行时 + 根目录归属 + 方法卡）
@@ -646,7 +667,7 @@ main(site=SITE)
 
 > 不是每个新目录都要变成接口项目。想让一个目录先待着（没有 `run.py`、不挂路由），按它**实际是什么**登记：
 >
-> - 要做成给人用的软件（App / 桌面端 / 脚本工具）→ `SOFTWARE_PROJECTS`，用 `uses_methods=("iwara",)` 说清它消费哪几站的方法，`check_boundary.py` 会核对那几站真的登记过、方法卡也真的在；
+> - 要做成给人用的软件（App / 桌面端 / 脚本工具）→ `SOFTWARE_PROJECTS`，用 `uses_methods=("iwara",)` 说清它消费哪几站的方法，`check_boundary.py` 会核对那几站真的登记过、方法卡也真的在（现成的两条：`hiwara` 用 `iwara`、`asmr_player` 用 `asmr_one`）；
 > - 是别人的仓库、本仓库不跟踪它 → `EXTERNAL_PROJECTS`。
 >
 > 两类都不进 `SITES`，所以不影响分享包数量与路由对账。软件子项目**不需要**为了被登记而升成接口项目 —— 只有当它自己要验证链路时，才另外补一个验证载体。
@@ -1108,7 +1129,7 @@ python scripts/make_share_packages.py --check   # 分享包内容自检（不写
 2. 站点只许 import 框架和自己（**各站点互不依赖**，`iwara` 不许 import `pixiv`，`asmr_one` 谁都不许 import）；扩展只许 import 框架、自己和宿主站点；
 3. 出入口布局成立：`pixiv/run.py`、`iwara/run.py`、`asmr_one/run.py`、`ehviewer/run.py` 与 `github/run.py` 五个接口入口都在且同级，`novel/run.py`、`iwara_web/run.py`、根 `run.py` **都不存在**（两个扩展由扩展机制启用），且 `novel/extension.py`、`iwara_web/extension.py` 两个扩展入口存在；
 4. 路由对账：先建框架外壳（只有 `/api/health` 与导航页），再建各站点应用与「挂上扩展」的应用，断言 —— `iwara` 比外壳多出的恰好是那 10 条 `/api/iwara/*`、`asmr_one` 多出的恰好是那 7 条 `/api/asmr/*`、`ehviewer` 多出的恰好是那 9 条 `/api/eh/*`、`github` 多出的恰好是那 11 条 `/api/github/*`（多一条少一条都算越界）、各站点的路由**互不相交**（`pixiv` 上没有任何 `/api/iwara` 或 `/api/asmr`，`iwara` / `asmr_one` 上没有任何 Pixiv 接口）、每个扩展比宿主多出的恰好是它声明的那些路径；同时比对 `scripts/sites.py` 的登记与运行时 `SITE` 的 name / title / version / directory / required_files 一致。**pixiv 的自有路由（54 条）不在逐条对账范围内**：它含 `/img` 与 `/img/{path:path}` 通配，手抄全集维护成本高于收益，所以它只受「站点之间路由不许相交」的间接约束（原因写在 `scripts/sites.py` 的 `SITE_ROUTE_PATHS` 上方）；
-5. **根目录归属**：根目录下每个目录都得在 `scripts/sites.py` 里说清是哪一类 —— 验证载体（`SITES`）/ 扩展（`EXTENSIONS`）/ 软件子项目（`SOFTWARE_PROJECTS`，如 `hiwara/`）/ 独立仓库（`EXTERNAL_PROJECTS`，如 `hiwara-endpoints/`）/ 基础设施（`INFRA_DIRS`：`site_bridge/`、`tests/`、`scripts/`、`docs/`、`examples/`、`data/`、`openssl-libs/`、`_scratch/`、`_tmp_tests/`）。冒出一个没登记的目录就直接失败，不会再出现「根目录这个 `hiwara/` 是哪来的、能不能删」要靠翻提交记录才能回答的事。这条也是**把一个新子项目纳入整理的入口**：先登记，再让它自己逐步满足上面四条；
+5. **根目录归属**：根目录下每个目录都得在 `scripts/sites.py` 里说清是哪一类 —— 验证载体（`SITES`）/ 扩展（`EXTENSIONS`）/ 软件子项目（`SOFTWARE_PROJECTS`，如 `hiwara/`、`asmr_player/`）/ 独立仓库（`EXTERNAL_PROJECTS`，如 `hiwara-endpoints/`）/ 基础设施（`INFRA_DIRS`：`site_bridge/`、`tests/`、`scripts/`、`docs/`、`examples/`、`data/`、`openssl-libs/`、`_scratch/`、`_tmp_tests/`）。冒出一个没登记的目录就直接失败，不会再出现「根目录这个 `hiwara/` 是哪来的、能不能删」要靠翻提交记录才能回答的事。这条也是**把一个新子项目纳入整理的入口**：先登记，再让它自己逐步满足上面四条；
 6. **方法层**：每个接口项目都得有 `method_doc`，且那张卡（`docs/methods/<站点>.md`）真的在盘上；每个软件子项目声明的 `uses_methods` 里写的站点，都得登记在 `SITES` 里、且那一站的卡片同样存在。这是「接口项目只是验证载体」这句话的落地检查：卡片是验证留下的结论，软件子项目照着它实现，两边断一头就会报出来。反方向不查 —— 一张卡可以暂时没有软件子项目在用它。
 
 改了 imports、挪了路由或动了入口脚本后跑一下它，比等到运行时才 404 省事。测试给 `novel` 那一层的用例统一走 helper（`tests/test_bridge.py`），因为三台账 / 配置 / 书架 / 阅读器页面现在都由扩展挂载，用框架外壳或 `pixiv.app.create_app` 打这些路径会 404。
@@ -1169,6 +1190,7 @@ python scripts/make_share_packages.py --check    # 只自检内容、不写 zip
 | `.venv/`、`venv/` | **不要拷** | 虚拟环境里写死了源机器的绝对路径，拷过去必坏；目标机器上重新 `python -m venv .venv`（或干脆不用 venv） |
 | `__pycache__/`、`*.pyc` | **不要拷** | 与 Python 版本绑定，没有意义 |
 | `tests/`、`scripts/`、`examples/` | 可选 | 只是测试、自检脚本与调用示例 |
+| `hiwara/`、`asmr_player/` | **不要拷** | 两个软件子项目（Android 客户端），跟接口服务无关；它们各自有一份 README 说怎么构建 |
 
 一键打包（排除不该带的东西）：
 
@@ -1177,7 +1199,7 @@ Windows（PowerShell，先 `robocopy` 暂存一份干净的副本再压缩，这
 ```powershell
 $stage = "$env:TEMP\site-bridge"   # 目录名会成为压缩包里的根文件夹，保持 site-bridge
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-robocopy . $stage /E /XD .venv venv __pycache__ dist _tmp_tests data _scratch hiwara hiwara-endpoints /XF .env tokens.json history.jsonl *.pyc /NFL /NDL /NJH /NJS /NP
+robocopy . $stage /E /XD .venv venv __pycache__ dist _tmp_tests data _scratch hiwara hiwara-endpoints asmr_player /XF .env tokens.json history.jsonl *.pyc /NFL /NDL /NJH /NJS /NP
 Compress-Archive -Path $stage -DestinationPath "dist\site-bridge.zip" -Force
 Remove-Item $stage -Recurse -Force
 ```
@@ -1191,7 +1213,7 @@ Linux / macOS（Windows 10 1803+ 自带的 `tar` 也可以直接用这条命令�
 ```bash
 tar --exclude=.venv --exclude=venv --exclude=__pycache__ --exclude=.env \
     --exclude=tokens.json --exclude=history.jsonl --exclude=data --exclude=dist --exclude=_tmp_tests \
-    --exclude=_scratch --exclude=hiwara --exclude=hiwara-endpoints \
+    --exclude=_scratch --exclude=hiwara --exclude=hiwara-endpoints --exclude=asmr_player \
     --exclude=.git --exclude='*.pyc' -czf dist/site-bridge.tar.gz .
 ```
 
