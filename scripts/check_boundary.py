@@ -3,7 +3,7 @@
 
 用法：python scripts/check_boundary.py
 
-检查五件事：
+检查六件事：
 
 1. 依赖方向：``site_bridge/`` 里不出现任何站点/扩展的名字；各接口项目互不
    依赖；扩展只允许依赖框架、自己与它的宿主站点；
@@ -14,8 +14,12 @@
 4. 路由隔离：每个站点各自只比框架外壳多出自己那部分（没有互相串台），
    每个扩展挂上去后**恰好**多出它声明的那几条路由；
 5. 根目录归属：根目录下每个目录都能在 ``scripts/sites.py`` 里找到归属
-   （接口项目 / 扩展 / 工具型子项目 / 独立仓库 / 基础设施）。这条是为了
-   防止「根目录又冒出一个谁都不认识的目录」，也是把新子项目纳入整理的入口。
+   （接口项目 / 扩展 / 软件子项目 / 独立仓库 / 基础设施）。这条是为了
+   防止「根目录又冒出一个谁都不认识的目录」，也是把新子项目纳入整理的入口；
+6. 方法层：每个接口项目都有一张方法卡（``SiteInfo.method_doc``，落在
+   ``docs/methods/``），每个软件子项目声明的 ``uses_methods`` 都指向登记过的
+   站点。接口项目只是方法的验证载体，卡片是它留下的结论 —— 软件子项目照着
+   卡片实现，所以「卡片在不在、指向对不对」必须可校验。
 
 站点清单不写死在这里，全部来自 ``scripts/sites.py``（唯一事实来源）。
 """
@@ -37,6 +41,7 @@ from sites import (
     SITES,
     SITES_BY_NAME,
     SKIP_DIRS,
+    SOFTWARE_PROJECTS,
     SUB_PACKAGES,
     dir_owners,
 )
@@ -130,15 +135,15 @@ def check_projects(errors):
 
     两个方向都查：
 
-    * 根下**存在的目录必须有归属**（接口项目 / 扩展 / 工具型子项目 / 独立仓库 /
+    * 根下**存在的目录必须有归属**（接口项目 / 扩展 / 软件子项目 / 独立仓库 /
       基础设施）。分享包里常常只有 ``site_bridge/`` 加一个站点目录，但那些目录
       同样都登记过，所以这条对残缺布局一样成立。
     * 登记成**接口项目 / 扩展**的目录必须真的存在 —— 分享包里这两个也一定在。
-      工具型子项目与独立仓库反过来是「可能不在」的（分享包里没有，只想跑接口
+      软件子项目与独立仓库反过来是「可能不在」的（分享包里没有，只想跑接口
       服务的人也可能不拉），它们缺席不算错。
 
     这条检查的价值不在今天，而在下次：根目录一旦冒出一个没登记的目录，
-    这里会直接报错并列出四个登记处，不会再有「这个 hiwara/ 是哪来的、
+    这里会直接报错并列出登记处，不会再有「这个 hiwara/ 是哪来的、
     能不能删、算不算接口项目」这种要靠翻提交记录才能回答的问题。
     """
     owners = dir_owners()
@@ -154,7 +159,7 @@ def check_projects(errors):
         if name not in owners:
             found.append(
                 f"根目录的 {name}/ 没有归属：它既不在 SITES / EXTENSIONS / "
-                f"TOOL_PROJECTS / EXTERNAL_PROJECTS 里，也不在 INFRA_DIRS 里。"
+                f"SOFTWARE_PROJECTS / EXTERNAL_PROJECTS 里，也不在 INFRA_DIRS 里。"
                 f"选一个登记处补上（scripts/sites.py），或确认它是临时产物该删掉"
             )
 
@@ -182,6 +187,58 @@ def check_projects(errors):
             kinds[label] = kinds.get(label, 0) + 1
         summary = "、".join(f"{k} {v}" for k, v in sorted(kinds.items()))
         print(f"根目录 {len(present)} 个目录都有归属：{summary}")
+
+
+def check_methods(errors):
+    """方法层：每个验证载体都有一张方法卡，每个软件子项目的方法依赖都落到实处。
+
+    接口项目不是最终形态，它是「这套直连方法真的能出数据」的证据。证据留在
+    两处：能跑的代码（与它的离线单测）、以及 ``docs/methods/<site>.md`` 那张
+    卡片（阻塞形态、四层各做了什么、哪些结论可复用、哪里最脆）。软件子项目
+    照着卡片实现，所以校验方向是：
+
+    * 每个 ``SITES`` 条目都得有 ``method_doc``，且那个文件真的在盘上；
+    * 每个软件子项目的 ``uses_methods`` 里写的站点名，都得登记在 ``SITES`` 里，
+      而且那些站点的方法卡同样存在（软件子项目只认卡片，不认代码）。
+
+    反方向不查：一张卡片可以暂时没有软件子项目在用它 —— 方法先验证、落点是
+    后来的事。
+    """
+    cards = {}
+    for site in SITES:
+        if not site.method_doc:
+            errors.append(
+                f"{site.name} 没有登记方法卡：接口项目是方法的验证载体，"
+                f"请在 scripts/sites.py 里给它补 method_doc="
+                f'"docs/methods/{site.name}.md"，并把卡片写出来'
+            )
+            continue
+        if not (PROJECT_ROOT / site.method_doc).is_file():
+            errors.append(
+                f"{site.name} 的方法卡不存在：{site.method_doc}"
+                f"（接口项目验证过的结论要留在这里，软件子项目照着它实现）"
+            )
+            continue
+        cards[site.name] = site.method_doc
+
+    for software in SOFTWARE_PROJECTS:
+        for name in software.uses_methods:
+            if name not in SITES_BY_NAME:
+                errors.append(
+                    f"{software.name} 的 uses_methods 里写了 {name!r}，"
+                    f"但 SITES 里没有这个接口项目（可选："
+                    f"{', '.join(site.name for site in SITES)}）"
+                )
+            elif name not in cards:
+                errors.append(
+                    f"{software.name} 依赖 {name} 的方法，但那一站没有可用的方法卡"
+                )
+
+    if cards and not any("方法卡" in line for line in errors):
+        print(
+            f"方法层 {len(cards)} 张卡片就位："
+            + "、".join(f"{name} → {path}" for name, path in sorted(cards.items()))
+        )
 
 
 # 路由取法要兼容两种 FastAPI 形态：新版本 include_router() 不再把子路由摊平进
@@ -352,6 +409,7 @@ def main():
     # 放在 check_apps 之前：探针要起子进程，根目录归属有问题时先报出来，
     # 免得被后面一屏探针输出淹没。
     check_projects(errors)
+    check_methods(errors)
     check_apps(errors)
     for line in errors:
         print(f"[FAIL] {line}")

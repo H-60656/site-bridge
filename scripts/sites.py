@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 """构建侧的站点注册表：三处工具共用同一份「有哪些项目」的事实。
 
+**这个仓库的三层，这份文件是它的骨架**：
+
+    方法层        ``DIRECT.md`` + ``docs/methods/*.md``     怎么判断、用什么手段
+    验证载体      ``SITES`` 里的五个接口项目                  把方法写成能跑的代码 + 能回归的测试
+    软件子项目    ``SOFTWARE_PROJECTS`` 里的条目              把验证过的方法落成给人用的软件
+
+接口项目**不是**这个项目的最终形态，它只是方法的验证载体：每一层手段（DNS / IP /
+TLS / 应用）都得先在一个能跑的站点里证明「这条路真能出数据」，否则下次链路一变，
+分不清是方法失效还是自己记错。软件子项目才是方法的落点 —— 它们不 import 框架、
+不挂路由、不进分享包，只消费方法。每一条 ``SiteInfo`` 都用 ``method_doc`` 指向自己
+的方法卡，``check_boundary.py`` 会核对那张卡真的存在。
+
 运行时的站点元数据在各自的 ``<site>/app.py`` 里（那里的 ``SITE`` 是框架认的契约），
 但构建侧工具不该 import 站点模块 —— 那会连带拖上 ``curl_cffi`` 这类运行时依赖，
 打包测试与边界检查就都得先装好整个运行环境才能跑。所以「有哪些接口项目、在哪个
@@ -10,11 +22,11 @@
     scripts/make_share_packages.py  分享包内容
     tests/test_packaging.py         打包清单
 
-新增一个接口项目 = 写 ``<site>/app.py`` + ``<site>/run.py``，再在这里补一条
-``SiteInfo``（新增扩展同理补 ``ExtensionInfo``）—— 上面三处工具就都跟上了。
+新增一个接口项目 = 写 ``<site>/app.py`` + ``<site>/run.py`` + 一张方法卡，再在这里
+补一条 ``SiteInfo``（新增扩展同理补 ``ExtensionInfo``）—— 上面三处工具就都跟上了。
 
-另有 ``TOOL_PROJECTS``：登记「工具型子项目」（自带上游与构建脚本、不参与框架
-运行时的项目，例如 ``hiwara/``）。它与 ``SITES`` 刻意分开，见该段注释。
+另有 ``SOFTWARE_PROJECTS``：登记「软件子项目」（消费方法、自带上游与构建脚本、
+不参与框架运行时的项目，例如 ``hiwara/``）。它与 ``SITES`` 刻意分开，见该段注释。
 ``EXTERNAL_PROJECTS`` 登记「自己的 git 与远端的独立仓库」（本仓库不跟踪它），
 ``INFRA_DIRS`` + ``dir_owners()`` 兜住剩下的基础设施目录 —— 三者合起来让
 ``check_boundary.py`` 能断言「根目录里每个目录都有归属」，不会再有来路不明的目录。
@@ -36,7 +48,7 @@ EXTENSION_FILENAME = "extension.py"
 
 @dataclass(frozen=True)
 class SiteInfo:
-    """一个接口项目（站点）。"""
+    """一个接口项目（验证载体）。"""
 
     name: str                      # 站点名，与 ``<site>/app.py`` 里的 ``SITE.name`` 一致
     directory: str                 # 项目根下的目录名
@@ -46,6 +58,7 @@ class SiteInfo:
     requirements: str = ""         # 站点自己的依赖清单（相对项目根，空表示没有）
     files: tuple = ("run.py",)     # 站点目录下必须随包拷齐的文件
     token_script: str = ""         # 可选登录脚本（相对项目根，用于分享包说明）
+    method_doc: str = ""           # 该方法卡（相对项目根；check_boundary 核对存在）
 
     @property
     def path(self) -> Path:
@@ -62,13 +75,18 @@ class SiteInfo:
         return f"python {self.directory}{separator}run.py"
 
 
-#: 接口项目：同级、互不挂载，各自只依赖框架包。
+#: 接口项目 = 方法的**验证载体**：同级、互不挂载，各自只依赖框架包。
+#:
+#: 它们不是这个项目的最终形态。留在这里的意义是「方法有可运行的证据」：
+#: 每条 ``method_doc`` 指向的卡片写清这一站的阻塞形态与四层手段，代码与单测
+#: 保证那些结论今天仍然成立。真正要交付的是 ``SOFTWARE_PROJECTS`` 里的软件。
 SITES = (
     SiteInfo(
         name="pixiv",
         directory="pixiv",
         title="Pixiv Bridge",
         token_script="pixiv/get_token.py",
+        method_doc="docs/methods/pixiv.md",
     ),
     SiteInfo(
         name="iwara",
@@ -80,6 +98,7 @@ SITES = (
         requirements="iwara/requirements.txt",
         files=("run.py", "requirements.txt"),
         token_script="iwara/get_token.py",
+        method_doc="docs/methods/iwara.md",
     ),
     SiteInfo(
         name="asmr_one",
@@ -90,6 +109,7 @@ SITES = (
         extra_modules=("curl_cffi",),
         requirements="asmr_one/requirements.txt",
         files=("run.py", "requirements.txt"),
+        method_doc="docs/methods/asmr_one.md",
     ),
     SiteInfo(
         name="ehviewer",
@@ -101,6 +121,7 @@ SITES = (
         extra_modules=("curl_cffi",),
         requirements="ehviewer/requirements.txt",
         files=("run.py", "requirements.txt"),
+        method_doc="docs/methods/ehviewer.md",
     ),
     SiteInfo(
         name="github",
@@ -110,6 +131,7 @@ SITES = (
         # 既不要 curl_cffi（没有 Cloudflare 要骗），也不要 ECH / 借道 / HTTP/3。
         # httpx 已在根 requirements.txt 里，所以没有站点自己的清单，也没有
         # 登录脚本（token 是可选的，配了只是为了把 60 次/小时提到 5000）。
+        method_doc="docs/methods/github.md",
     ),
 )
 
@@ -272,20 +294,27 @@ FORBIDDEN_ENTRIES = tuple(
 
 
 # --------------------------------------------------------------------------- #
-# 工具型子项目
+# 软件子项目
 # --------------------------------------------------------------------------- #
-# 这些项目**不是**接口项目：没有 ``run.py``、不 import 框架、不挂任何路由，
-# 也不进分享包。放在这里只是为了「项目根下有哪些子项目」有唯一一份登记，
-# 免得下一个读代码的人在根目录看见 ``hiwara/`` 却不知道它从哪来、怎么更新。
+# 这才是这个项目的**落点**：把验证过的方法做成真正给人用的软件。
+# 它们**不是**接口项目：没有 ``run.py``、不 import 框架、不挂任何路由，也不进
+# 分享包。登记在这里做三件事：项目根下有哪些软件子项目有唯一一份清单；每个
+# 条目用 ``uses_methods`` 说清它消费哪几站的方法（``check_projects`` 会核对那些
+# 站点真的登记在 ``SITES`` 里）；根目录看见 ``hiwara/`` 时能直接查到它从哪来、
+# 怎么更新、依赖哪些方法卡。
 #
 # 刻意用独立的数据结构而不是往 ``SITES`` 里塞：``make_share_packages.py``
 # 与 ``tests/test_packaging.py`` 都断言「分享包数 == len(SITES) + 4」，
-# 把一个工具项目混进 SITES 会直接炸掉那条断言。
+# 把一个软件子项目混进 SITES 会直接炸掉那条断言。
+#
+# 一个目录的走向通常是：先是「独立仓库」或「还没定型的新目录」→ 定下来做成
+# 软件就登记成软件子项目 → 如果它需要亲自验证链路，才另外在 ``SITES`` 里补一个
+# 验证载体。软件子项目**不需要**为了被登记而变成接口项目。
 
 
 @dataclass(frozen=True)
-class ToolProjectInfo:
-    """一个工具型子项目（自带构建脚本，不参与框架运行时）。"""
+class SoftwareProjectInfo:
+    """一个软件子项目（消费方法、自带构建脚本，不参与框架运行时）。"""
 
     name: str                      # 项目根下的目录名
     title: str                     # 人类可读的名字
@@ -294,15 +323,16 @@ class ToolProjectInfo:
     sync_script: str = ""          # 同步脚本（相对项目根，空表示没有）
     build_script: str = ""         # 构建脚本（相对项目根，空表示没有）
     doc: str = ""                  # 补充说明（相对项目根）
+    uses_methods: tuple = ()       # 它消费哪几站的方法（填 SITES 里的 name）
 
     @property
     def path(self) -> Path:
         return PROJECT_ROOT / self.name
 
 
-#: 工具型子项目：同级、互不挂载、不被框架认识。
-TOOL_PROJECTS = (
-    ToolProjectInfo(
+#: 软件子项目：同级、互不挂载、不被框架认识。
+SOFTWARE_PROJECTS = (
+    SoftwareProjectInfo(
         name="hiwara",
         title="Hiwara（Android 客户端）",
         summary=(
@@ -314,10 +344,13 @@ TOOL_PROJECTS = (
         sync_script="hiwara/sync_upstream.py",
         build_script="hiwara/build_android.ps1",
         doc="hiwara/README-site-bridge.md",
+        # 它把 iwara 那一站验证过的三件事搬进了 App：种子池 + 可达性探测换 IP、
+        # 浏览器 TLS 指纹、edge 主机快照（由 hiwara-endpoints 定时生成）。
+        uses_methods=("iwara",),
     ),
 )
 
-TOOL_PROJECTS_BY_NAME = {item.name: item for item in TOOL_PROJECTS}
+SOFTWARE_PROJECTS_BY_NAME = {item.name: item for item in SOFTWARE_PROJECTS}
 
 
 # --------------------------------------------------------------------------- #
@@ -363,21 +396,21 @@ EXTERNAL_PROJECTS_BY_NAME = {item.name: item for item in EXTERNAL_PROJECTS}
 # --------------------------------------------------------------------------- #
 # `check_boundary.py` 的 `check_projects` 用这张表判定「根目录下一个目录该归谁」。
 # 只做一件事：**根目录里出现一个没登记过的目录就报错**。这是为了防止再出现
-# 「某天根目录多了个 hiwara/ ，谁都不知道它是接口项目还是工具项目，能不能删」。
+# 「某天根目录多了个 hiwara/ ，谁都不知道它是接口项目还是软件子项目，能不能删」。
 #
 # 新增一个目录时，先想清楚它属于哪一类：
-#   1. 接口项目          → 往 SITES 补一条 SiteInfo（自动进三类工具）
-#   2. 扩展              → 往 EXTENSIONS 补一条 ExtensionInfo
-#   3. 工具型子项目      → 往 TOOL_PROJECTS 补一条 ToolProjectInfo
-#   4. 独立仓库          → 往 EXTERNAL_PROJECTS 补一条 ExternalProjectInfo
-#   5. 基础设施（下面）  → 确实既不是项目也不是上面四类的，才加进 INFRA_DIRS，
-#                          并在注释里写清它是什么、谁在用
+#   1. 接口项目（验证载体）→ 往 SITES 补一条 SiteInfo（自动进三类工具）
+#   2. 扩展                → 往 EXTENSIONS 补一条 ExtensionInfo
+#   3. 软件子项目          → 往 SOFTWARE_PROJECTS 补一条 SoftwareProjectInfo
+#   4. 独立仓库            → 往 EXTERNAL_PROJECTS 补一条 ExternalProjectInfo
+#   5. 基础设施（下面）    → 确实既不是项目也不是上面四类的，才加进 INFRA_DIRS，
+#                           并在注释里写清它是什么、谁在用
 #
 # 校验方向要分清：
 #   * 根下**存在的目录必须有归属** —— 这条对所有类别都成立；
 #   * 反过来「登记的目录必须存在」只对 SITES / EXTENSIONS 成立（分享包里
-#     只会有 site_bridge/ + 一个站点目录，但站点目录本身一定得在）。工具型
-#     子项目与独立仓库是「可能不在」的：分享包里没有，只想跑接口服务的人
+#     只会有 site_bridge/ + 一个站点目录，但站点目录本身一定得在）。软件子
+#     项目与独立仓库是「可能不在」的：分享包里没有，只想跑接口服务的人
 #     也可能不拉，所以它们缺席不算错。
 
 #: 根目录下的基础设施目录：「不是项目，但根下得有」。
@@ -407,8 +440,8 @@ def dir_owners() -> dict:
         owners[site.directory] = f"接口项目（SITES 里的 {site.name}）"
     for ext in EXTENSIONS:
         owners[ext.name] = f"扩展（EXTENSIONS 里的 {ext.name}，宿于 {ext.host}）"
-    for tool in TOOL_PROJECTS:
-        owners[tool.name] = f"工具型子项目（TOOL_PROJECTS 里的 {tool.name}）"
+    for software in SOFTWARE_PROJECTS:
+        owners[software.name] = f"软件子项目（SOFTWARE_PROJECTS 里的 {software.name}）"
     for external in EXTERNAL_PROJECTS:
         owners[external.name] = f"独立仓库（EXTERNAL_PROJECTS 里的 {external.name}）"
     for name, reason in INFRA_DIRS.items():

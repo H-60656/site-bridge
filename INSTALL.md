@@ -4,7 +4,7 @@
 （Pixiv 是默认站点；要跑 iwara / asmr.one / E-Hentai / GitHub，看开头这段「入口有五个」与第 5 节的启动表。）
 
 - Windows 走 [第 1 节](#1-windows1011最简单)
-- 安卓 / Termux（以及其它 Linux）走 [第 2 节](#2-安卓--termux以及-其它-linux)
+- 安卓 / Termux（以及其它 Linux）走 [第 2 节](#2-安卓--termux以及其它-linux)
 - 只想给别的程序调用接口：装好、登录好之后，接口地址是 `http://127.0.0.1:8765/api/...`
 
 > **入口有五个，别搞混**：一键脚本（`start.bat` / `start.sh`）和 `python pixiv/run.py` 跑的是**同一个接口项目**（Pixiv），浏览器打开 `http://127.0.0.1:8765/` 会看到**导航页**（不挂扩展时列出接口文档等自带入口）；要下面第 5 步那个小说阅读器页面，请在 `.env` 里加一行 `SITE_BRIDGE_EXTENSIONS=novel` 后**还是用原来那个启动方式**（阅读器没有自己的入口脚本了，见「附属项目（扩展）」），阅读器在 `/novel`。另外四个入口 `python iwara\run.py`、`python asmr_one\run.py`、`python ehviewer\run.py` 与 `python github\run.py` 是**与 `pixiv/` 同级的另外四个接口项目**：iwara.tv 只提供 `/api/iwara/*`（视频页面 `iwara_web` 是扩展、默认不挂，见第 5 节），asmr.one 只提供 `/api/asmr/*`，E-Hentai 只提供 `/api/eh/*`，GitHub 只提供 `/api/github/*`；它们都不挂任何 Pixiv 路由，也互不挂对方的路由。**一键脚本第一次会先列出项目导航**（接口项目 + 扩展）让你挑：直接回车＝默认的 Pixiv，输入 `2` 或 `iwara` 就起 iwara，输入 `3` 或 `asmr_one` 就起 asmr.one，输入 `4` 或 `ehviewer` 就起 E-Hentai，输入 `5` 或 `github` 就起 GitHub；设了环境变量 `BRIDGE_SITE=iwara` 就跳过询问直接起 iwara。

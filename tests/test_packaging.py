@@ -88,6 +88,9 @@ class PackageSpecTestCase(unittest.TestCase):
         for name in packaging.DOC_FILES:
             with self.subTest(name=name):
                 self.assertTrue((packaging.PROJECT_ROOT / name).is_file())
+        for name in packaging.DOC_DIRS:
+            with self.subTest(name=name):
+                self.assertTrue((packaging.PROJECT_ROOT / name).is_dir())
 
     def test_packages_by_key_matches_the_tuple(self):
         expected = {spec.key for spec in packaging.PACKAGES}
@@ -221,6 +224,16 @@ class StagePackageTestCase(unittest.TestCase):
         for name in packaging.DOC_FILES:
             self.assertTrue((target / "手册" / name).is_file(), name)
 
+    def test_stage_package_ships_the_method_cards(self):
+        """方法卡随包走：接口项目只是方法的验证载体，收包的人也该拿到结论。"""
+        spec = packaging.PACKAGES_BY_KEY["pixiv-api"]
+        target = packaging.stage_package(spec)
+        self.assertTrue((target / "手册" / "methods" / "README.md").is_file())
+        for site in packaging.SITES:
+            with self.subTest(site=site.name):
+                relative = Path(site.method_doc).relative_to("docs")
+                self.assertTrue((target / "手册" / relative).is_file(), site.method_doc)
+
     def test_stage_package_does_not_include_bytecode_or_data(self):
         spec = packaging.PACKAGES_BY_KEY["iwara_web-extension"]
         target = packaging.stage_package(spec)
@@ -321,6 +334,7 @@ class RenderReadmeTestCase(unittest.TestCase):
         self.assertIn("## 不要拷的东西", text)
         for name in packaging.DOC_FILES:
             self.assertIn("手册/" + name, text)
+        self.assertIn("手册/methods/", text)
 
     def test_tree_preview_lists_the_root_folder_and_readme(self):
         spec = packaging.PACKAGES_BY_KEY["pixiv-api"]

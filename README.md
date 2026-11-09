@@ -1,20 +1,51 @@
-# Site Bridge — 多站点直连接口网关
+# Site Bridge — 直连方法的验证载体
 
-把几个「被链路封锁 / 需要逆向签名 / 有防盗链」的站点，统一包成一套**自托管 HTTP 接口服务**：
-启动后任何语言的代码发普通 HTTP 请求就能拿到数据，不用处理签名、token 刷新、防盗链、
-IP 池与直连模式。
+这个仓库真正要交付的东西是**方法**：在 DNS 被污染、IP 被阻断、TLS 握手被按 SNI 掐断、
+应用层要签名或防爬的网络里，怎么把数据取下来；以及一套能判断「哪一层坏了」的定位流程。
 
-最初只有 Pixiv（所以历史上的包名、环境变量都带 `pixiv` 字样），现在已经是一个
-**多站点网关**：Pixiv、iwara.tv、asmr.one、E-Hentai、GitHub 五个接口项目**共用一个默认端口 8765**（同一时刻只启动其中一个，由项目导航挑选）、
-各有一套自己的路由前缀，互不干扰；框架只负责启动、配置、自检、导航与扩展机制。
+所以仓库分三层，**接口项目不是终点，它只是方法的验证载体**：
 
-Pixiv 这一站点仍然是做得最完整的一个，它基于
+| 层 | 长什么样 | 干什么 |
+| --- | --- | --- |
+| **方法层** | [`DIRECT.md`](DIRECT.md) + [`docs/methods/`](docs/methods/README.md)（一站一张卡） | 四层手段（DNS / IP / TLS / 应用）怎么选、怎么验证；每一站的阻塞形态与可复用结论 |
+| **验证载体** | `site_bridge/` + 五个接口项目 | 把方法写成**能跑的代码**与**能回归的测试**，证明这条路今天仍然通；顺手就是一套自托管 HTTP 接口服务 |
+| **软件子项目** | `hiwara/`（Android 客户端）与后续条目 | 真正给人用的软件：消费上面验证过的结论，不 import 框架、不挂路由、不进分享包 |
+
+每张方法卡都有可执行的对照物：卡上写的每个结论，背后都有对应代码与离线单测。链路一变
+先跑单测——分得清是「方法失效了」还是「自己记错了」，这是留下这一层的唯一理由。
+
+五个接口项目是：**Pixiv、iwara.tv、asmr.one、E-Hentai、GitHub**。它们**共用一个默认端口
+8765**（同一时刻只启动其中一个，由项目导航挑选）、各有一套自己的路由前缀、互不干扰；
+框架 `site_bridge/` 只负责启动、配置、自检、导航与扩展机制，不含任何站点知识。
+
+选这五个站不是随机的：它们正好覆盖「四道关」的不同组合——Pixiv 是**链路全封 + 要逆向签名**
+（明文 SNI 阻断、DNS 污染、md5 签名与 OAuth），iwara 与 asmr.one 是**同一副骨架**（DoH + 种子
+IP 池 + 浏览器指纹，只差 ECH 默认开关与登录态），E-Hentai 把指纹换成**强制 HTTP/3**，GitHub
+则是**四道关一道都没设**的对照组（它的墙在配额上，不在链路上）。逐条对照见
+[`DIRECT.md` 第 7 节](DIRECT.md#7-同一套方法五个不同站点)。
+
+Pixiv 这一站做得最完整：它基于
 [PixEz (pixez-flutter)](https://github.com/Notsfsssf/pixez-flutter) 逆向公开的
 Pixiv 官方 App API（`app-api.pixiv.net`）调用方式（请求签名、OAuth 认证、全部端点）用 Python 重新实现。
 
-> 项目分三层：**`site_bridge/`**（**框架**：启动、配置、环境自检、扩展机制、导航页与 `/api/health`；不含任何站点知识）、**`pixiv/`**、**`iwara/`**、**`asmr_one/`**、**`ehviewer/`** 与 **`github/`**（五个**同级的接口项目**，各有一个同构的 `run.py` 入口：分别提供 Pixiv 接口、iwara.tv 接口、asmr.one 接口、E-Hentai 接口、GitHub 接口）、**`novel/`** 与 **`iwara_web/`**（两个**扩展**：小说阅读器与 iwara 视频页面，没有自己的入口，把目录名写进配置就挂到对应站点上）。**新增一个站点** = 建一个与它们同级的目录（`app.py` 里按 `Site` 契约给出站点信息、自带检查（与可选的登录校验），`run.py` 只做三件事：`bootstrap()` → `from <站点>.app import SITE` → `site_bridge.cli.main(site=SITE)`），框架一行都不用改；详见「附属项目（扩展）」与「新增一个接口项目」。
+> 仓库内部分工：**`site_bridge/`** 是**框架**（启动、配置、环境自检、扩展机制、导航页与
+> `/api/health`；不含任何站点知识）；**`pixiv/`**、**`iwara/`**、**`asmr_one/`**、**`ehviewer/`** 与
+> **`github/`** 是五个**同级的接口项目**（各有一个同构的 `run.py` 入口）；**`novel/`** 与
+> **`iwara_web/`** 是两个**扩展**（小说阅读器与 iwara 视频页面，没有自己的入口，把目录名写进
+> 配置就挂到对应站点上）。**新增一个站点** = 建一个与它们同级的目录（`app.py` 里按 `Site`
+> 契约给出站点信息、自带检查（与可选的登录校验），`run.py` 只做三件事：`bootstrap()` →
+> `from <站点>.app import SITE` → `site_bridge.cli.main(site=SITE)`），**再写一张方法卡**，框架
+> 一行都不用改；详见「附属项目（扩展）」与「新增一个接口项目」。
 >
-> 另有一个**工具型子项目 `hiwara/`**：上游 [shanmaomaoymmm/hiwara](https://github.com/shanmaomaoymmm/hiwara) 的 Tauri Android 客户端，改造成本机网络下能直连 iwara.tv 的**完全自治 APK**。它**不是**接口项目 —— 没有 `run.py`、不 import 框架、不挂任何路由、不进分享包（登记在 `scripts/sites.py` 的 `TOOL_PROJECTS` 里，源码已入库，470 个文件 / 13.8 MB）。改动以补丁形式记录（`hiwara/hiwara-upstream.patch`），跟版用 `python hiwara/sync_upstream.py`，打包用 `hiwara/build_android.ps1`。设计稿目录 `hiwara/edit/`（55 个 `.ai` / `.psd`，56.7 MB）刻意不入库 —— 它与上游原样一致、补丁不涉及、代码不引用，要用时重取即可；其余整理细节见 [`docs/hiwara-fold-in.md`](docs/hiwara-fold-in.md)。
+> 另有一个**软件子项目 `hiwara/`**：上游 [shanmaomaoymmm/hiwara](https://github.com/shanmaomaoymmm/hiwara)
+> 的 Tauri Android 客户端，改造成本机网络下能直连 iwara.tv 的**完全自治 APK** —— 它把 iwara
+> 那一站验证过的三件事搬进了 App：种子 IP 池 + 可达性探测换 IP、浏览器 TLS 指纹、边缘主机快照。
+> 它**不是**接口项目：没有 `run.py`、不 import 框架、不挂任何路由、不进分享包（登记在
+> `scripts/sites.py` 的 `SOFTWARE_PROJECTS` 里，`uses_methods=("iwara",)`；源码已入库，470 个文件 /
+> 13.8 MB）。改动以补丁形式记录（`hiwara/hiwara-upstream.patch`），跟版用
+> `python hiwara/sync_upstream.py`，打包用 `hiwara/build_android.ps1`。设计稿目录 `hiwara/edit/`
+> （55 个 `.ai` / `.psd`，56.7 MB）刻意不入库 —— 它与上游原样一致、补丁不涉及、代码不引用，要用时
+> 重取即可；其余整理细节见 [`docs/hiwara-fold-in.md`](docs/hiwara-fold-in.md)。
 >
 > 它配套一个**独立公开仓库** [`hiwara-endpoints`](https://github.com/H-60656/hiwara-endpoints)：GitHub Actions 定时在境外扫 iwara 视频、抽出用到的边缘主机（花名 CDN）、解析并逐台验活，发布成 `endpoints.json`（每小时两轮 cron；GitHub 自带调度常不准时，故另有 `cron/cloudflare/` Worker 定时触发 `workflow_dispatch` 兜底）。App 启动时拉下来灌进 DNS 缓存，省掉逐台现查 DoT。那个仓库有自己的 `.git`，因此被本仓库 `.gitignore` 排除。
 
@@ -25,7 +56,11 @@ Pixiv 官方 App API（`app-api.pixiv.net`）调用方式（请求签名、OAuth
 - [接口清单](#接口清单) · [调用示例](#调用示例) · [分页说明](#分页说明) · [图片代理](#图片代理) · [断点续传（HTTP Range）](#断点续传http-range) · [错误处理](#错误处理)
 - [开发自检（测试与边界检查）](#开发自检测试与边界检查) · [打包与移植（换机 / 离线部署）](#打包与移植换机--离线部署) · [部署](#部署) · [合规与免责](#合规与免责) · [致谢与许可](#致谢与许可)
 
-配套文档：[`INSTALL.md`](INSTALL.md) 傻瓜版安装配置（Windows / Termux）、[`DIRECT.md`](DIRECT.md) 直连方法论（DNS / IP / TLS / 应用四层怎么定位）、[`docs/`](docs/README.md) 架构与实施计划记录。
+配套文档：[`DIRECT.md`](DIRECT.md) 直连方法论（DNS / IP / TLS / 应用四层怎么定位）、
+[`docs/methods/`](docs/methods/README.md) 每站一张方法卡（阻塞形态 + 可复用结论）、
+[`INSTALL.md`](INSTALL.md) 傻瓜版安装配置（Windows / Termux）、
+[`docs/`](docs/README.md) 架构与实施计划记录。
+
 
 
 ## 特性
@@ -405,7 +440,7 @@ site-bridge/
 │   ├── extension.py    扩展入口（固定文件名）：导出页面路由与 EXTENSION_NAV
 │   ├── web.py          页面路由（`/iwara`），靠绝对路径调 /api/iwara/*
 │   └── index.html      内置 Web 页面：视频浏览 / 搜索 / 播放（详情页 + 相关视频 + 清晰度切换）
-├── hiwara/                             工具型子项目（**不是接口项目**：无 run.py、不挂路由、不进分享包）
+├── hiwara/                             软件子项目（**不是接口项目**：无 run.py、不挂路由、不进分享包）
 │   ├── sync_upstream.py  跟版脚本：拉上游 zip → 试打 hiwara-upstream.patch → 同步进 hiwara/
 │   ├── hiwara-upstream.patch  本项目相对上游 v0.3.7 的全部改动（43 个文件，由 make_patch.ps1 生成）
 │   ├── make_patch.ps1   从「上游干净副本 + 工作副本」重新生成并校验补丁（行尾归一、防自我膨胀）
@@ -453,17 +488,20 @@ site-bridge/
 ├── LICENSE                             本项目自身的许可（MIT；PixEz 相关参考的许可见「致谢与许可」）
 ├── docs/                               文档记录（不影响运行）
 │   ├── README.md                       文档索引（读之前先看这两句：是当时的记录，不是现在的说明书）
+│   ├── methods/                        方法层：一站一张卡（阻塞形态 + 四层做了什么 + 可复用结论 + 脆弱点）
+│   │   ├── README.md                   方法层索引：三层关系、读的顺序、加新卡的四步
+│   │   ├── pixiv.md / iwara.md / asmr_one.md / ehviewer.md / github.md   五张站卡
 │   ├── hiwara-fold-in.md               把 hiwara/ 纳入整理的记录与后续清单（已入库，CI 三项待补）
 │   └── aegis/plans/                    实施计划正文（站点抽象、HTTP Range 断点续传等）
-├── tests/                              单元测试（1056 项：框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 45 + 结构 12）
+├── tests/                              单元测试（1062 项：框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 46 + 结构 17）
 ├── openssl-libs/                       项目自带的 OpenSSL 4.x 动态库（按 平台-架构 分目录，供 ECH 模式优先加载）
 │   ├── win32-amd64/    Windows 版（4.0.2）
 │   └── android-arm64/  安卓 / Termux 版（4.0.3）
 ├── examples/                           调用示例（client.py：SiteBridge 通用层 + PixivBridge；curl.sh：按 SITE 分段）
-├── .github/workflows/                  CI：bridge-checks.yml（边界 + 单测 + 打包自检）、hiwara-static-checks.yml（工具型子项目自己的）
+├── .github/workflows/                  CI：bridge-checks.yml（边界 + 单测 + 打包自检）、hiwara-static-checks.yml（软件子项目自己的）
 └── scripts/                            自检与打包脚本
-    ├── sites.py             构建侧的登记表（唯一事实来源：接口项目 / 扩展 / 工具型子项目 / 独立仓库 / 根目录归属）
-    ├── check_boundary.py    整理自检（依赖方向 + 出入口布局 + 路由差集 + 注册表↔运行时一致性 + 根目录归属）
+    ├── sites.py             构建侧的登记表（唯一事实来源：验证载体 / 扩展 / 软件子项目 / 独立仓库 / 根目录归属）
+    ├── check_boundary.py    整理自检（依赖方向 + 出入口布局 + 路由差集 + 注册表↔运行时 + 根目录归属 + 方法卡）
     └── make_share_packages.py  一键生成九个分享包（接口包 / 扩展包 / 组合包）
 ```
 
@@ -560,6 +598,8 @@ SITE_BRIDGE_EXTENSIONS=novel        # 相对路径按项目根算
 
 `pixiv/`、`iwara/`、`asmr_one/`、`ehviewer/` 与 `github/` 就是五个现成实例，照着抄即可。框架只提供「启动 + 配置 + 环境自检 + 扩展机制 + 导航页 + `/api/health`」，路由和站点常量都由站点自己提供；**框架里没有一行代码知道站点叫什么**。
 
+不过在动手写之前先问一句：**这一站要验证的是什么方法？** 接口项目存在的意义是把方法写成能跑的代码与能回归的测试（见[开头那三层](#site-bridge--直连方法的验证载体)），所以新站点的完整交付是「代码 + 一张方法卡」两样，卡片才是别人（尤其是后续的软件子项目）真正会读的东西。方法怎么分层定位，见 [`DIRECT.md`](DIRECT.md) 的第 5～8 节。
+
 一个站点目录最少三样东西：
 
 ```
@@ -602,9 +642,14 @@ main(site=SITE)
 | `login_check` | `login_check(settings) -> int`，`--check` 的退出码（校验登录态；允许匿名时可以返回 0） |
 | `network_hint` | `network_hint(results, settings) -> None`，网络项失败时打印的排查提示 |
 
-最后在 `scripts/sites.py` 的 `SITES` 里登记一条（`SiteInfo("mysite", "mysite", "My Site", ...)`，站点自带动态库就同时加进 `SITE_ASSETS`）。这份登记表是**构建侧唯一的事实来源**：`scripts/check_boundary.py` 用它比对「注册表 ↔ 运行时 `SITE`」、断言各站点路由互不越界、并检查根目录每个目录都有归属，`scripts/make_share_packages.py` 用它生成接口包。跑一遍 `python scripts/check_boundary.py` 就能确认新站点布局成立。
+最后在 `scripts/sites.py` 的 `SITES` 里登记一条（`SiteInfo("mysite", "mysite", "My Site", method_doc="docs/methods/mysite.md")`，站点自带动态库就同时加进 `SITE_ASSETS`），再写那张方法卡（模板与五段必备结构见 [`docs/methods/README.md`](docs/methods/README.md)）。这份登记表是**构建侧唯一的事实来源**：`scripts/check_boundary.py` 用它比对「注册表 ↔ 运行时 `SITE`」、断言各站点路由互不越界、检查根目录每个目录都有归属、并核对每张方法卡真的存在；`scripts/make_share_packages.py` 用它生成接口包。跑一遍 `python scripts/check_boundary.py` 就能确认新站点布局成立。
 
-> 反过来：只想让一个新目录**先待着**、还够不上接口项目（没有 `run.py`、不挂路由，例如 `hiwara/`），就登记进 `TOOL_PROJECTS`（工具型子项目）或 `EXTERNAL_PROJECTS`（自己的 git 与远端的独立仓库）。两者都不进 `SITES`，所以不会影响分享包数量与路由对账；它们的差别只在「谁负责构建」和「本仓库是否跟踪它」。等它真的接上框架时再从那一类挪进 `SITES`。
+> 不是每个新目录都要变成接口项目。想让一个目录先待着（没有 `run.py`、不挂路由），按它**实际是什么**登记：
+>
+> - 要做成给人用的软件（App / 桌面端 / 脚本工具）→ `SOFTWARE_PROJECTS`，用 `uses_methods=("iwara",)` 说清它消费哪几站的方法，`check_boundary.py` 会核对那几站真的登记过、方法卡也真的在；
+> - 是别人的仓库、本仓库不跟踪它 → `EXTERNAL_PROJECTS`。
+>
+> 两类都不进 `SITES`，所以不影响分享包数量与路由对账。软件子项目**不需要**为了被登记而升成接口项目 —— 只有当它自己要验证链路时，才另外补一个验证载体。
 
 
 ## Web 页面（小说阅读器）
@@ -1050,20 +1095,21 @@ curl -s -o sample.jpg "http://127.0.0.1:8765/img/c/250x250_80_a2/img-master/img/
 ## 开发自检（测试与边界检查）
 
 ```bash
-python -m unittest discover -s tests       # 1056 项应全绿（框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 45 + 结构 12）
+python -m unittest discover -s tests       # 1062 项应全绿（框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 46 + 结构 17）
 python scripts/check_boundary.py           # 拆分边界自检
 python scripts/make_share_packages.py --check   # 分享包内容自检（不写 zip）
 ```
 
 这三条也在 CI 里跑（[`.github/workflows/bridge-checks.yml`](.github/workflows/bridge-checks.yml)，Python 3.12 / 3.13 两档；没装 `curl_cffi` 时 iwara / asmr_one / ehviewer 那几片会整块 skip，与本地新克隆的状态一致）。
 
-`scripts/check_boundary.py` 做五件事：用 AST 扫依赖方向与出入口布局，再实际建一次应用对比路由，拿构建侧登记表与运行时对账，最后核对根目录归属。
+`scripts/check_boundary.py` 做六件事：用 AST 扫依赖方向与出入口布局，核对根目录归属与方法层，再实际建一次应用对比路由，拿构建侧登记表与运行时对账。
 
 1. `site_bridge/` 是纯框架：里面没有任何模块 `import pixiv` / `import iwara` / `import asmr_one` / `import novel` / `import iwara_web`——依赖是单向的，框架不认识任何站点与扩展；
 2. 站点只许 import 框架和自己（**各站点互不依赖**，`iwara` 不许 import `pixiv`，`asmr_one` 谁都不许 import）；扩展只许 import 框架、自己和宿主站点；
 3. 出入口布局成立：`pixiv/run.py`、`iwara/run.py`、`asmr_one/run.py`、`ehviewer/run.py` 与 `github/run.py` 五个接口入口都在且同级，`novel/run.py`、`iwara_web/run.py`、根 `run.py` **都不存在**（两个扩展由扩展机制启用），且 `novel/extension.py`、`iwara_web/extension.py` 两个扩展入口存在；
 4. 路由对账：先建框架外壳（只有 `/api/health` 与导航页），再建各站点应用与「挂上扩展」的应用，断言 —— `iwara` 比外壳多出的恰好是那 10 条 `/api/iwara/*`、`asmr_one` 多出的恰好是那 7 条 `/api/asmr/*`、`ehviewer` 多出的恰好是那 9 条 `/api/eh/*`、`github` 多出的恰好是那 11 条 `/api/github/*`（多一条少一条都算越界）、各站点的路由**互不相交**（`pixiv` 上没有任何 `/api/iwara` 或 `/api/asmr`，`iwara` / `asmr_one` 上没有任何 Pixiv 接口）、每个扩展比宿主多出的恰好是它声明的那些路径；同时比对 `scripts/sites.py` 的登记与运行时 `SITE` 的 name / title / version / directory / required_files 一致。**pixiv 的自有路由（54 条）不在逐条对账范围内**：它含 `/img` 与 `/img/{path:path}` 通配，手抄全集维护成本高于收益，所以它只受「站点之间路由不许相交」的间接约束（原因写在 `scripts/sites.py` 的 `SITE_ROUTE_PATHS` 上方）；
-5. **根目录归属**：根目录下每个目录都得在 `scripts/sites.py` 里说清是哪一类 —— 接口项目（`SITES`）/ 扩展（`EXTENSIONS`）/ 工具型子项目（`TOOL_PROJECTS`，如 `hiwara/`）/ 独立仓库（`EXTERNAL_PROJECTS`，如 `hiwara-endpoints/`）/ 基础设施（`INFRA_DIRS`：`site_bridge/`、`tests/`、`scripts/`、`docs/`、`examples/`、`data/`、`openssl-libs/`、`_scratch/`、`_tmp_tests/`）。冒出一个没登记的目录就直接失败，不会再出现「根目录这个 `hiwara/` 是哪来的、能不能删」要靠翻提交记录才能回答的事。这条也是**把一个新子项目纳入整理的入口**：先登记，再让它自己逐步满足上面四条。
+5. **根目录归属**：根目录下每个目录都得在 `scripts/sites.py` 里说清是哪一类 —— 验证载体（`SITES`）/ 扩展（`EXTENSIONS`）/ 软件子项目（`SOFTWARE_PROJECTS`，如 `hiwara/`）/ 独立仓库（`EXTERNAL_PROJECTS`，如 `hiwara-endpoints/`）/ 基础设施（`INFRA_DIRS`：`site_bridge/`、`tests/`、`scripts/`、`docs/`、`examples/`、`data/`、`openssl-libs/`、`_scratch/`、`_tmp_tests/`）。冒出一个没登记的目录就直接失败，不会再出现「根目录这个 `hiwara/` 是哪来的、能不能删」要靠翻提交记录才能回答的事。这条也是**把一个新子项目纳入整理的入口**：先登记，再让它自己逐步满足上面四条；
+6. **方法层**：每个接口项目都得有 `method_doc`，且那张卡（`docs/methods/<站点>.md`）真的在盘上；每个软件子项目声明的 `uses_methods` 里写的站点，都得登记在 `SITES` 里、且那一站的卡片同样存在。这是「接口项目只是验证载体」这句话的落地检查：卡片是验证留下的结论，软件子项目照着它实现，两边断一头就会报出来。反方向不查 —— 一张卡可以暂时没有软件子项目在用它。
 
 改了 imports、挪了路由或动了入口脚本后跑一下它，比等到运行时才 404 省事。测试给 `novel` 那一层的用例统一走 helper（`tests/test_bridge.py`），因为三台账 / 配置 / 书架 / 阅读器页面现在都由扩展挂载，用框架外壳或 `pixiv.app.create_app` 打这些路径会 404。
 
@@ -1098,7 +1144,9 @@ python scripts/make_share_packages.py --check    # 只自检内容、不写 zip
 | `pixiv-novel` | `pixiv-novel.zip` | Pixiv 接口 + 阅读器，已配好 | 解压后在目录里 `python pixiv/run.py`，`.env` 写 `SITE_BRIDGE_EXTENSIONS=novel` |
 | `iwara-iwara_web` | `iwara-iwara_web.zip` | iwara 接口 + 视频页面，已配好 | 解压后 `python iwara/run.py`，`.env` 写 `SITE_BRIDGE_EXTENSIONS=iwara_web` |
 
-每个包内都有**自己的一份 `README.md`**（写清这是接口包还是扩展包、怎么启动、要不要写 `SITE_BRIDGE_EXTENSIONS`），手册（`README.md`、`INSTALL.md`、`DIRECT.md`）统一放在包内 `手册/` 子目录里，不会和包自己的 README 打架。包内不含 `.env`、`data/`、`tokens.json`、`.venv/`、`__pycache__/`、`_scratch/`、`_tmp_tests/`、`dist/`。
+每个包内都有**自己的一份 `README.md`**（写清这是接口包还是扩展包、怎么启动、要不要写 `SITE_BRIDGE_EXTENSIONS`），手册（`README.md`、`INSTALL.md`、`DIRECT.md`）与方法卡（`methods/`，一站一张，含 `README.md` 索引）统一放在包内 `手册/` 子目录里，不会和包自己的 README 打架。包内不含 `.env`、`data/`、`tokens.json`、`.venv/`、`__pycache__/`、`_scratch/`、`_tmp_tests/`、`dist/`。
+
+> 方法卡也随包走是有意的：收包的人拿到的如果只是「能启动的接口」，遇到连不上仍然要从零定位一遍；带上这一站的阻塞形态与已验证结论，才把方法一起交出去。
 
 > `dist/` 已在 `.gitignore` / `.dockerignore` 里，不入库——需要分享包时现做一份。**扩展包不能单独启动**：它根本没有 `run.py`（只有 `extension.py`），只提供路由与页面，必须拷进对应接口项目、由 `SITE_BRIDGE_EXTENSIONS` 启用。
 
@@ -1171,7 +1219,7 @@ tar -tzf ../site-bridge.tar.gz | grep -E 'openssl-libs/.*(libssl|libcrypto)'    
 | `pip` | ✅ 自动尝试 | 系统 Python 缺 pip 时会自动执行 `python -m ensurepip --upgrade`；仍失败则提示手动装（如 `apt install python3-pip`） |
 | fastapi / uvicorn / httpx | ✅ **自动下载** | 首次运行自动 `pip install -r requirements.txt`，按 清华 → 阿里云 → PyPI 依次尝试；`SITE_BRIDGE_PIP_INDEX` 可指定内网镜像 |
 | 本地 wheel 离线包 | ✅ 离线可用 | 见下节「完全离线部署」 |
-| Pixiv refresh_token | ❌ **必须自行提供** | 用户凭据，见 [获取 refresh_token](#获取-refreshtoken三种方式任选) |
+| Pixiv refresh_token | ❌ **必须自行提供** | 用户凭据，见 [获取 refresh_token](#获取-refresh_token三种方式任选) |
 | 能访问 Pixiv | ❌ 需环境配合 | 直连 / SNI 绕过 / ECH / 代理四选一，见 [原理](#原理) |
 | **OpenSSL 4.0+**（仅 ECH 模式需要） | ✅ **项目自带** | ECH 需要 libssl 提供 `SSL_set1_ech_config_list`（Python 自带的 ssl 模块没有 ECH；该 API 是 **4.0.0** 才加入的，3.x 全系没有）。`openssl-libs/` 里已经带了 Windows 与安卓 Termux 两个平台的 4.x 库，拷包即用，不必在目标机器安装；也可另装系统 OpenSSL 4.0+ 作为后备。不开 ECH 时完全不需要 |
 | Docker（仅容器部署需要） | ❌ 需自行安装 | 见 [Docker](#docker) |

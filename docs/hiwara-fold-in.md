@@ -1,7 +1,9 @@
 # 把 `hiwara/` 纳入整理的记录与后续清单
 
-`hiwara/`（Tauri Android 客户端）是**工具型子项目**：登记在 `scripts/sites.py` 的
-`TOOL_PROJECTS` 里，进 `python scripts/check_boundary.py` 的「根目录归属」检查，但不进
+`hiwara/`（Tauri Android 客户端）是**软件子项目**：登记在 `scripts/sites.py` 的
+`SOFTWARE_PROJECTS` 里（`uses_methods=("iwara",)` —— 它把 iwara 那一站验证过的
+「种子 IP 池 + 可达性探测换 IP / 浏览器 TLS 指纹 / 边缘主机快照」搬进了 App），
+进 `python scripts/check_boundary.py` 的「根目录归属」与「方法层」两项检查，但不进
 `SITES`、不打进分享包、没有任何 Python 侧依赖。
 
 第一轮整理时它**正在更新**，所以只做到「登记 + 归属」。2026-11-09 它那轮更新收尾后，
@@ -10,8 +12,9 @@
 
 ## 0. 前提条件（已就位）
 
-- ✅ `scripts/sites.py` 的 `TOOL_PROJECTS` 里有 `hiwara` 一条，字段指向真实的
-  `hiwara/sync_upstream.py`、`hiwara/build_android.ps1`、`hiwara/README-site-bridge.md`。
+- ✅ `scripts/sites.py` 的 `SOFTWARE_PROJECTS` 里有 `hiwara` 一条，字段指向真实的
+  `hiwara/sync_upstream.py`、`hiwara/build_android.ps1`、`hiwara/README-site-bridge.md`，
+  `uses_methods=("iwara",)` 指向已登记的那张方法卡（[`methods/iwara.md`](methods/iwara.md)）。
 - ✅ `scripts/check_boundary.py` 的 `check_projects()` 要求根目录每个目录都有归属，
   `hiwara/` 与 `hiwara-endpoints/` 都已登记 → 谁再往根目录加东西都得先登记。
 - ✅ `.gitignore` 已挡掉 `hiwara/` 的构建产物（`dist/`、`node_modules/`、`release/`、
@@ -78,7 +81,8 @@
 ## 4. 不建议做的事
 
 - **别把 `hiwara/` 塞进 `SITES`**：`make_share_packages.py` 与 `tests/test_packaging.py`
-  断言「分享包数 == `len(SITES) + 4`」，塞进去会直接炸。
+  断言「分享包数 == `len(SITES) + 4`」，塞进去会直接炸。而且 `SITES` 的语义是**验证
+  载体**，`hiwara/` 是落点，本来就不同类。
 - **别把 `hiwara/` 的文档搬进根 `README.md`**：它有自己的 `hiwara/README-site-bridge.md`
   （跟版流程、补丁生成、打包步骤），根 README 只留一段「它是什么、在哪、怎么更新」。
 - **别把 `hiwara-endpoints/` 并进来**：它有自己的 `.git` 与远端（`H-60656/hiwara-endpoints`），

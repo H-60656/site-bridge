@@ -1,8 +1,13 @@
 """项目结构登记的单元测试：根目录每个目录都得说清它是哪一类。
 
 这条约束的载体是 ``scripts/sites.py`` 的五个登记处（``SITES`` / ``EXTENSIONS`` /
-``TOOL_PROJECTS`` / ``EXTERNAL_PROJECTS`` / ``INFRA_DIRS``）与 ``dir_owners()``，
-执行者是 ``scripts/check_boundary.py`` 的 ``check_projects()``。
+``SOFTWARE_PROJECTS`` / ``EXTERNAL_PROJECTS`` / ``INFRA_DIRS``）与 ``dir_owners()``，
+执行者是 ``scripts/check_boundary.py`` 的 ``check_projects()`` 与 ``check_methods()``。
+
+分层是这份文件的前提：``SITES`` 里的接口项目是**方法的验证载体**（把直连方法写成
+能跑的代码与能回归的测试），``SOFTWARE_PROJECTS`` 里的才是**软件子项目**（真正要
+交付的东西）。方法卡落在 ``docs/methods/<站点目录名>.md``，接口项目的 ``method_doc``
+指向它、软件子项目的 ``uses_methods`` 消费它 —— 两头都在这儿被断言。
 
 ``scripts/`` 不是包（没有 ``__init__.py``），所以这里用 ``importlib`` 按文件路径
 加载 —— 与 ``tests/test_packaging.py`` 同一套做法。``check_boundary.py`` 自己写了
@@ -73,12 +78,18 @@ class RegistryTestCase(unittest.TestCase):
             self.assertEqual(site.entry, site.name + "/run.py")
             self.assertEqual(site.path, PROJECT_ROOT / site.name)
 
-    def test_tool_and_external_projects_declare_what_makes_them_tools(self):
-        self.assertEqual([tool.name for tool in sites.TOOL_PROJECTS], ["hiwara"])
-        tool = sites.TOOL_PROJECTS_BY_NAME["hiwara"]
-        # 工具型子项目不是接口项目：它没有 run.py，也不该进分享包。
-        self.assertNotIn("run.py", tool.build_script)
-        self.assertTrue(tool.upstream.startswith("https://"))
+    def test_software_and_external_projects_declare_what_makes_them_projects(self):
+        self.assertEqual(
+            [item.name for item in sites.SOFTWARE_PROJECTS], ["hiwara"]
+        )
+        software = sites.SOFTWARE_PROJECTS_BY_NAME["hiwara"]
+        # 软件子项目不是接口项目：它没有 run.py，也不该进分享包。
+        self.assertNotIn("run.py", software.build_script)
+        self.assertTrue(software.upstream.startswith("https://"))
+        # 它消费的是方法卡，所以 uses_methods 只能填 SITES 里有的站点名。
+        self.assertTrue(software.uses_methods)
+        for name in software.uses_methods:
+            self.assertIn(name, sites.SITES_BY_NAME)
 
         self.assertEqual(
             [item.name for item in sites.EXTERNAL_PROJECTS], ["hiwara-endpoints"]
@@ -86,21 +97,21 @@ class RegistryTestCase(unittest.TestCase):
         external = sites.EXTERNAL_PROJECTS_BY_NAME["hiwara-endpoints"]
         self.assertTrue(external.upstream.startswith("https://"))
         # consumed_by 必须指向本项目里真实存在、且已登记归属的目录
-        # （这里是工具型子项目 hiwara/，不是接口项目）。
+        # （这里是软件子项目 hiwara/，不是接口项目）。
         self.assertIn(external.consumed_by, sites.dir_owners())
         self.assertTrue((PROJECT_ROOT / external.consumed_by).is_dir())
 
-    def test_tool_and_external_project_paths_exist_when_the_directory_is_there(self):
+    def test_project_paths_exist_when_the_directory_is_there(self):
         """登记的脚本 / 文档路径必须真在盘上；目录本身缺席则跳过。
 
-        工具型子项目与独立仓库都是「可能不在」的 —— 分享包里没有，别人 clone
+        软件子项目与独立仓库都是「可能不在」的 —— 分享包里没有，别人 clone
         了只关心接口服务时也可能没拉。登记的路径写错（改名、挪走）才是要报的
         错误，而那种情况一定是「目录在、文件不在」，所以只在目录存在时才断言。
         """
-        for tool in sites.TOOL_PROJECTS:
-            if not (PROJECT_ROOT / tool.name).is_dir():
+        for software in sites.SOFTWARE_PROJECTS:
+            if not (PROJECT_ROOT / software.name).is_dir():
                 continue
-            for rel in (tool.sync_script, tool.build_script, tool.doc):
+            for rel in (software.sync_script, software.build_script, software.doc):
                 self.assertTrue((PROJECT_ROOT / rel).is_file(), rel)
 
         for ext in sites.EXTERNAL_PROJECTS:
@@ -109,11 +120,11 @@ class RegistryTestCase(unittest.TestCase):
             if ext.consumed_by:
                 self.assertTrue((PROJECT_ROOT / ext.consumed_by).is_dir(), ext.consumed_by)
 
-    def test_tool_projects_do_not_leak_into_the_share_package_registry(self):
-        # 分享包数量断言是 len(SITES) + 4：工具项目一旦混进 SITES 就会炸。
+    def test_software_projects_do_not_leak_into_the_share_package_registry(self):
+        # 分享包数量断言是 len(SITES) + 4：软件子项目一旦混进 SITES 就会炸。
         names = {site.name for site in sites.SITES}
-        for tool in sites.TOOL_PROJECTS:
-            self.assertNotIn(tool.name, names)
+        for software in sites.SOFTWARE_PROJECTS:
+            self.assertNotIn(software.name, names)
         for external in sites.EXTERNAL_PROJECTS:
             self.assertNotIn(external.name, names)
 
@@ -123,8 +134,8 @@ class RegistryTestCase(unittest.TestCase):
             seen.setdefault(name, []).append("SITES")
         for name in [ext.name for ext in sites.EXTENSIONS]:
             seen.setdefault(name, []).append("EXTENSIONS")
-        for name in [tool.name for tool in sites.TOOL_PROJECTS]:
-            seen.setdefault(name, []).append("TOOL_PROJECTS")
+        for name in [item.name for item in sites.SOFTWARE_PROJECTS]:
+            seen.setdefault(name, []).append("SOFTWARE_PROJECTS")
         for name in [item.name for item in sites.EXTERNAL_PROJECTS]:
             seen.setdefault(name, []).append("EXTERNAL_PROJECTS")
         for name, where in seen.items():
@@ -152,7 +163,7 @@ class DirOwnersTestCase(unittest.TestCase):
                 in {
                     "接口项目",
                     "扩展",
-                    "工具型子项目",
+                    "软件子项目",
                     "独立仓库",
                     "基础设施",
                 },
@@ -166,6 +177,64 @@ class DirOwnersTestCase(unittest.TestCase):
         for ext in sites.EXTENSIONS:
             self.assertTrue((PROJECT_ROOT / ext.name).is_dir(), ext.name)
             self.assertIn(ext.name, owners)
+
+
+class MethodsTestCase(unittest.TestCase):
+    """方法层：卡片真的存在，且软件子项目依赖的站点都登记过。"""
+
+    def test_every_site_points_at_an_existing_method_card(self):
+        for site in sites.SITES:
+            self.assertTrue(
+                site.method_doc,
+                "%s 没登记 method_doc（接口项目是方法的验证载体）" % site.name,
+            )
+            self.assertEqual(site.method_doc, "docs/methods/%s.md" % site.name)
+            self.assertTrue(
+                (PROJECT_ROOT / site.method_doc).is_file(), site.method_doc
+            )
+
+    def test_software_projects_only_use_registered_sites(self):
+        for software in sites.SOFTWARE_PROJECTS:
+            for name in software.uses_methods:
+                self.assertIn(name, sites.SITES_BY_NAME)
+                self.assertTrue(
+                    (PROJECT_ROOT / sites.SITES_BY_NAME[name].method_doc).is_file(),
+                    name,
+                )
+
+    def test_check_methods_passes_on_the_real_project(self):
+        errors = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            boundary.check_methods(errors)
+        self.assertEqual(errors, [])
+
+    def test_a_missing_method_card_is_reported(self):
+        # 把卡片指向一个不存在的路径，等价于「这一站的结论没留下来」。
+        broken = sites.SiteInfo(
+            name="ghost",
+            directory="ghost",
+            title="Ghost",
+            method_doc="docs/methods/ghost.md",
+        )
+        errors = []
+        with patch.object(boundary, "SITES", tuple(sites.SITES) + (broken,)):
+            with contextlib.redirect_stdout(io.StringIO()):
+                boundary.check_methods(errors)
+        self.assertTrue(any("方法卡不存在" in line for line in errors), errors)
+
+    def test_an_unknown_method_dependency_is_reported(self):
+        broken = sites.SoftwareProjectInfo(
+            name="ghost-app", title="Ghost", summary="", uses_methods=("nope",)
+        )
+        errors = []
+        with patch.object(
+            boundary, "SOFTWARE_PROJECTS", tuple(sites.SOFTWARE_PROJECTS) + (broken,)
+        ):
+            with contextlib.redirect_stdout(io.StringIO()):
+                boundary.check_methods(errors)
+        self.assertTrue(
+            any("uses_methods" in line and "nope" in line for line in errors), errors
+        )
 
 
 class CheckProjectsTestCase(unittest.TestCase):

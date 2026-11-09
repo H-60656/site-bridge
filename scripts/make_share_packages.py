@@ -61,6 +61,11 @@ API_ROOT_FILES = (
 # 每个包都附的完整文档（放 手册/，避免和包自己的 README.md 打架）。
 DOC_FILES = ("README.md", "INSTALL.md", "DIRECT.md")
 
+# 方法卡也随包走：这个仓库真正的资产是「怎么在封锁链路上取数」这套方法，
+# 接口项目只是它的验证载体。收包的人即使只想用接口，遇到连不上时也该看到
+# 这一站的阻塞形态与已验证结论，而不是从零重做一遍定位。
+DOC_DIRS = ("docs/methods",)
+
 # 打包时永远不要带上的东西。
 IGNORED_DIRS = {"__pycache__", ".venv", "venv", "dist", "_tmp_tests", "_scratch", "data"}
 IGNORED_SUFFIXES = (".pyc", ".pyo")
@@ -484,6 +489,9 @@ def validate_specs():
     missing = ({site.directory for site in SITES} | set(EXTENSIONS_BY_NAME)) - covered
     if missing:
         problems.append(f"这些站点/扩展没有被任何分享包覆盖：{sorted(missing)}")
+    for name in DOC_FILES + DOC_DIRS:
+        if not (PROJECT_ROOT / name).exists():
+            problems.append(f"每个包都要附的手册缺了 {name}")
     return problems
 
 
@@ -545,6 +553,10 @@ def stage_package(spec: PackageSpec) -> Path:
         source = PROJECT_ROOT / name
         if source.is_file():
             shutil.copy2(source, docs / name)
+    for name in DOC_DIRS:
+        source = PROJECT_ROOT / name
+        if source.is_dir():
+            _copy_tree(source, docs / Path(name).name)
 
     (target / "README.md").write_text(render_readme(spec), encoding="utf-8")
     return target
@@ -613,6 +625,8 @@ def render_readme(spec: PackageSpec) -> str:
         "- `手册/INSTALL.md` —— 傻瓜版安装（Windows / 安卓 Termux），**从这一份开始**",
         "- `手册/README.md` —— 完整说明：配置项、全部接口、打包与部署",
         "- `手册/DIRECT.md` —— 连不上时怎么分层定位（DNS / IP / TLS / 应用层）",
+        "- `手册/methods/` —— 每站一张方法卡：这一站的阻塞形态、四层各做了什么、哪些结论可复用、"
+        "哪一天会失效（连不上时先看这里，再对照 `手册/DIRECT.md` 分层定位）",
         "",
         "## 不要拷的东西",
         "",
