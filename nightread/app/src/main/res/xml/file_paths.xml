@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    只暴露真正要分享出去的两个目录：EPUB 导出的 NightRead/ 与日志的 logs/。
+    原来三条 path="." 把整个私有目录根都交给了 FileProvider，
+    任何收到授权 URI 的应用都能按同级路径探到别的文件。
+-->
+<paths>
+    <external-files-path name="export" path="NightRead/" />
+    <files-path name="logs" path="logs/" />
+</paths>

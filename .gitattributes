@@ -22,6 +22,17 @@
 *.jpg  binary
 *.gif  binary
 
+# nightread/ 里的信任库与（如果他坚持入库的）签名库：两者都是二进制，
+# 被换成文本行尾就没法加载了。.jks 本身不该入库（见 .gitignore），
+# 这里只是兜住「有人手动加进来」的情况。
+*.pem  binary
+*.jks  binary
+*.keystore binary
+
 # 上游补丁必须保持 LF：make_patch.ps1 生成它、sync_upstream.py 用它比对。
 # core.autocrlf=true 的机器上若不钉住，检出会变 CRLF，git apply 就对不上了。
 *.patch text eol=lf
+
+# shell 脚本同理：本机 core.autocrlf=true，不钉住的话 nightread/gradlew 检出成
+# CRLF，在 Linux / macOS 上会以 `bad interpreter: /bin/sh^M` 直接失败。
+nightread/gradlew text eol=lf

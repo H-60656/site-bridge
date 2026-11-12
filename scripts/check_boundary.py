@@ -14,7 +14,7 @@
 4. 路由隔离：每个站点各自只比框架外壳多出自己那部分（没有互相串台），
    每个扩展挂上去后**恰好**多出它声明的那几条路由；
 5. 根目录归属：根目录下每个目录都能在 ``scripts/sites.py`` 里找到归属
-   （接口项目 / 扩展 / 软件子项目 / 独立仓库 / 基础设施）。这条是为了
+   （接口项目 / 扩展 / 软件子项目 / 共享库 / 独立仓库 / 基础设施）。这条是为了
    防止「根目录又冒出一个谁都不认识的目录」，也是把新子项目纳入整理的入口；
 6. 方法层：每个接口项目都有一张方法卡（``SiteInfo.method_doc``，落在
    ``docs/methods/``），每个软件子项目声明的 ``uses_methods`` 都指向登记过的
@@ -37,6 +37,8 @@ from sites import (
     FORBIDDEN_ENTRIES,
     FRAMEWORK_PACKAGE,
     PROJECT_ROOT,
+    SHARED_LIBRARIES,
+    SHARED_PACKAGES,
     SITE_ROUTE_PATHS,
     SITES,
     SITES_BY_NAME,
@@ -71,7 +73,7 @@ def imports_of(path):
 
 
 def check_imports(errors):
-    """依赖方向：框架 → 不认识站点；站点 → 只认框架与自己；扩展 → 再加宿主。"""
+    """依赖方向：框架 → 不认识站点；站点 → 只认框架、自己与共享库；扩展 → 再加宿主。"""
     for sub in SUB_PACKAGES:
         bad = [p for p in iter_py(FRAMEWORK_PACKAGE) if sub in imports_of(p)]
         if bad:
@@ -81,8 +83,9 @@ def check_imports(errors):
             )
 
     # 各接口项目同级：谁都不许 import 对方（扩展由各自的宿主负责挂）。
+    # 共享库是放行项：它是通用能力，站点可以用它，它反过来不认识任何站点。
     for site in SITES:
-        allowed = {FRAMEWORK_PACKAGE, site.directory}
+        allowed = {FRAMEWORK_PACKAGE, site.directory} | set(SHARED_PACKAGES)
         for path in iter_py(site.directory):
             for name in imports_of(path) & LOCAL_NAMES - allowed:
                 errors.append(
@@ -90,14 +93,26 @@ def check_imports(errors):
                     f"{path.relative_to(PROJECT_ROOT)}"
                 )
 
-    # 扩展可以依赖框架、自己与**它的**宿主站点（页面要调接口）；跨宿主不许。
+    # 扩展可以依赖框架、自己、共享库与**它的**宿主站点（页面要调接口）；跨宿主不许。
     for ext in EXTENSIONS:
-        allowed = {FRAMEWORK_PACKAGE, ext.name, ext.host}
+        allowed = {FRAMEWORK_PACKAGE, ext.name, ext.host} | set(SHARED_PACKAGES)
         for path in iter_py(ext.name):
             for name in imports_of(path) & LOCAL_NAMES - allowed:
                 errors.append(
                     f"扩展 {ext.name} 不应依赖本地包 {name}："
                     f"{path.relative_to(PROJECT_ROOT)}"
+                )
+
+    # 共享库是通用件：不许 import 框架，也不许认识任何站点/扩展，否则再也拆不出去。
+    # （互相之间可以依赖 —— 都是通用件，不构成「共享库认识某个站点」。）
+    shared_only = set(SHARED_PACKAGES)
+    for lib in SHARED_LIBRARIES:
+        allowed = shared_only
+        for path in iter_py(lib.name):
+            for name in imports_of(path) & LOCAL_NAMES - allowed:
+                errors.append(
+                    f"共享库 {lib.name} 不应依赖本地包 {name}："
+                    f"{path.relative_to(PROJECT_ROOT)}（共享库只许依赖标准库与第三方库）"
                 )
 
 
@@ -135,12 +150,12 @@ def check_projects(errors):
 
     两个方向都查：
 
-    * 根下**存在的目录必须有归属**（接口项目 / 扩展 / 软件子项目 / 独立仓库 /
-      基础设施）。分享包里常常只有 ``site_bridge/`` 加一个站点目录，但那些目录
-      同样都登记过，所以这条对残缺布局一样成立。
+    * 根下**存在的目录必须有归属**（接口项目 / 扩展 / 软件子项目 / 共享库 /
+      独立仓库 / 基础设施）。分享包里常常只有 ``site_bridge/`` 加一个站点目录，但
+      那些目录同样都登记过，所以这条对残缺布局一样成立。
     * 登记成**接口项目 / 扩展**的目录必须真的存在 —— 分享包里这两个也一定在。
-      软件子项目与独立仓库反过来是「可能不在」的（分享包里没有，只想跑接口
-      服务的人也可能不拉），它们缺席不算错。
+      软件子项目、共享库与独立仓库反过来是「可能不在」的（分享包里没有，只想跑
+      接口服务的人也可能不拉），它们缺席不算错。
 
     这条检查的价值不在今天，而在下次：根目录一旦冒出一个没登记的目录，
     这里会直接报错并列出登记处，不会再有「这个 hiwara/ 是哪来的、
@@ -159,7 +174,8 @@ def check_projects(errors):
         if name not in owners:
             found.append(
                 f"根目录的 {name}/ 没有归属：它既不在 SITES / EXTENSIONS / "
-                f"SOFTWARE_PROJECTS / EXTERNAL_PROJECTS 里，也不在 INFRA_DIRS 里。"
+                f"SOFTWARE_PROJECTS / SHARED_LIBRARIES / EXTERNAL_PROJECTS 里，"
+                f"也不在 INFRA_DIRS 里。"
                 f"选一个登记处补上（scripts/sites.py），或确认它是临时产物该删掉"
             )
 
@@ -233,6 +249,13 @@ def check_methods(errors):
                 errors.append(
                     f"{software.name} 依赖 {name} 的方法，但那一站没有可用的方法卡"
                 )
+
+    # 共享库登记的 README 也是「结论要留在这里」的一部分：它得说清自己为什么
+    # 存在、方法卡在哪、以及「将来哪个站点真的 import 它就得把它加进分享包」
+    # 这条契约。目录可能不在（分享包里没有），所以只查「在的话说明文档在不在」。
+    for lib in SHARED_LIBRARIES:
+        if lib.doc and lib.path.is_dir() and not (PROJECT_ROOT / lib.doc).is_file():
+            errors.append(f"共享库 {lib.name} 声明的说明文件不存在：{lib.doc}")
 
     if cards and not any("方法卡" in line for line in errors):
         print(

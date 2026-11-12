@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    只信系统根证书。原来还写了 <certificates src="user" />，那等于给任何装过 CA 的设备
+    （或恶意软件偷偷装的那张）开一个能读到 nightread_settings 里 access_token /
+    refresh_token 的 MITM 口子，把内置 cacert.pem 钉证书的意义全抹掉。
+
+    明文仍然放行（cleartextTrafficPermitted="true"），因为这里的明文只有两个合法来源：
+    本机 127.0.0.1 的内置接口，以及用户自己在设置里填的 HTTP 代理（可能在同一局域网的
+    另一台机器上，按域名钉不住）。上游 pixiv 的地址全是 https，明文开关并不构成降级面：
+    真要限死明文，就得先接受「局域网 HTTP 代理这类用法直接不可用」。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -27,8 +27,10 @@ TLS / 应用）都得先在一个能跑的站点里证明「这条路真能出�
 
 另有 ``SOFTWARE_PROJECTS``：登记「软件子项目」（消费方法、自带上游与构建脚本、
 不参与框架运行时的项目，例如 ``hiwara/``）。它与 ``SITES`` 刻意分开，见该段注释。
+``SHARED_LIBRARIES`` 登记「共享库」（被多个项目复用、不属于框架的通用库，例如
+``dnsrank/``；它不许 import 框架与站点，站点可以 import 它）。
 ``EXTERNAL_PROJECTS`` 登记「自己的 git 与远端的独立仓库」（本仓库不跟踪它），
-``INFRA_DIRS`` + ``dir_owners()`` 兜住剩下的基础设施目录 —— 三者合起来让
+``INFRA_DIRS`` + ``dir_owners()`` 兜住剩下的基础设施目录 —— 合起来让
 ``check_boundary.py`` 能断言「根目录里每个目录都有归属」，不会再有来路不明的目录。
 """
 
@@ -364,6 +366,27 @@ SOFTWARE_PROJECTS = (
         # 媒体字节在另一台主机（raw.kiko-play-niptan.one）所以要单独钉。
         uses_methods=("asmr_one",),
     ),
+    SoftwareProjectInfo(
+        name="nightread",
+        title="夜读 Pixiv（Android 客户端）",
+        summary=(
+            "Pixiv 小说的原生安卓客户端（Kotlin + Compose + NanoHTTPD）。连接层内置三条"
+            "通道并让它们赛跑：OkHttp 直连、原生 libnovelcrypto.so 经 JNI 驱动 OpenSSL 4.0"
+            "（DoH 查 A 记录与 type=65 的 ECH 配置、只协商 TLS 1.3、SSL_set1_ech_config_list"
+            "下发 ECH、候选地址按「CF 边缘 → 内置 IP 池 → DoH 结果」排序逐个试）、以及"
+            "应用自己拉起的本地 8765 内置接口；图片统一走 127.0.0.1 代理并只放行 pximg.net。"
+        ),
+        # 源码包里没有 gradle wrapper，这里补了一份（gradle 8.14.3，与 README 要求的
+        # 版本一致），所以构建入口就是标准的 ./gradlew。原生层的重编命令写在
+        # nightread/README.md 的「构建」一节（native/CMakeLists.txt 默认不接入构建，
+        # 因为仓库同时带着预编译的 libnovelcrypto.so）。
+        build_script="nightread/gradlew",
+        doc="nightread/README.md",
+        # 它把 pixiv 那一站验证过的方法搬进了 App：DoH 拿 ECH 配置 + 固定 IP 池、
+        # 只协商 TLS 1.3、ECH 下发失败（错误码 3）就作废配置重取、直连与「内置
+        # 接口」并发赛跑取先成功者。
+        uses_methods=("pixiv",),
+    ),
 )
 
 SOFTWARE_PROJECTS_BY_NAME = {item.name: item for item in SOFTWARE_PROJECTS}
@@ -408,6 +431,59 @@ EXTERNAL_PROJECTS_BY_NAME = {item.name: item for item in EXTERNAL_PROJECTS}
 
 
 # --------------------------------------------------------------------------- #
+# 共享库
+# --------------------------------------------------------------------------- #
+# 供多个项目复用、但**不属于框架**的库（现在的条目是 ``dnsrank/``）。
+#
+# 为什么要单列一类而不是塞进 ``INFRA_DIRS``：塞进去就只剩一句中文说明，谁都能
+# import 它、它也能 import 任何东西，没有任何机器强制的边界。单列之后
+# ``check_boundary.py`` 能断言两件事：
+#
+#   * 共享库**不许** import 框架（``site_bridge``）、不许 import 任何站点或扩展 ——
+#     它是通用的，一旦依赖框架就再也拆不出去；
+#   * 接口项目与扩展**可以** import 共享库 —— 这条方向是合法的新增，今天还没人走，
+#     但不先放行的话，将来正常用法会被判成越界。
+#
+# 它也不进分享包（``make_share_packages.py`` 不认识它）：分享包的前提是「整个文件夹
+# 拷过去就能跑」，而共享库是可选增强。**将来哪个站点真的 import 它，必须在同一次
+# 改动里把它加进那个包的 dirs**，否则包拷过去直接 ImportError。
+
+
+@dataclass(frozen=True)
+class SharedLibraryInfo:
+    """一个共享库（被多个项目复用的通用库，不属于框架，不进分享包）。"""
+
+    name: str                      # 项目根下的目录名，也是 import 时的包名
+    title: str                     # 人类可读的名字
+    summary: str                   # 一句话说明它是什么
+    doc: str = ""                  # 它的 README（相对项目根，空表示没有）
+
+    @property
+    def path(self) -> Path:
+        return PROJECT_ROOT / self.name
+
+
+#: 共享库：顶层平级，单向依赖（它依赖第三方，站点依赖它，它不依赖框架与站点）。
+SHARED_LIBRARIES = (
+    SharedLibraryInfo(
+        name="dnsrank",
+        title="dnsrank（解析结果置信度排名）",
+        summary=(
+            "对多个 DNS 来源的答案做投票与分级可达性探测，只输出前两名 IP，"
+            "拿不到就明说拿不到。方法写在 docs/methods/dns.md，这个包是它的参考实现，"
+            "另带 CLI 出快照 JSON 供 Rust / Kotlin 消费。"
+        ),
+        doc="dnsrank/README.md",
+    ),
+)
+
+SHARED_LIBRARIES_BY_NAME = {item.name: item for item in SHARED_LIBRARIES}
+
+#: 共享库的包名（`check_boundary.py` 用它放行「站点 import 共享库」这条方向）。
+SHARED_PACKAGES = tuple(lib.name for lib in SHARED_LIBRARIES)
+
+
+# --------------------------------------------------------------------------- #
 # 项目根的目录归属
 # --------------------------------------------------------------------------- #
 # `check_boundary.py` 的 `check_projects` 用这张表判定「根目录下一个目录该归谁」。
@@ -418,15 +494,17 @@ EXTERNAL_PROJECTS_BY_NAME = {item.name: item for item in EXTERNAL_PROJECTS}
 #   1. 接口项目（验证载体）→ 往 SITES 补一条 SiteInfo（自动进三类工具）
 #   2. 扩展                → 往 EXTENSIONS 补一条 ExtensionInfo
 #   3. 软件子项目          → 往 SOFTWARE_PROJECTS 补一条 SoftwareProjectInfo
-#   4. 独立仓库            → 往 EXTERNAL_PROJECTS 补一条 ExternalProjectInfo
-#   5. 基础设施（下面）    → 确实既不是项目也不是上面四类的，才加进 INFRA_DIRS，
+#   4. 共享库              → 往 SHARED_LIBRARIES 补一条 SharedLibraryInfo
+#                            （被多个项目复用的通用库；边界是它不许 import 框架与站点）
+#   5. 独立仓库            → 往 EXTERNAL_PROJECTS 补一条 ExternalProjectInfo
+#   6. 基础设施（下面）    → 确实既不是项目也不是上面五类的，才加进 INFRA_DIRS，
 #                           并在注释里写清它是什么、谁在用
 #
 # 校验方向要分清：
 #   * 根下**存在的目录必须有归属** —— 这条对所有类别都成立；
 #   * 反过来「登记的目录必须存在」只对 SITES / EXTENSIONS 成立（分享包里
 #     只会有 site_bridge/ + 一个站点目录，但站点目录本身一定得在）。软件子
-#     项目与独立仓库是「可能不在」的：分享包里没有，只想跑接口服务的人
+#     项目、共享库与独立仓库是「可能不在」的：分享包里没有，只想跑接口服务的人
 #     也可能不拉，所以它们缺席不算错。
 
 #: 根目录下的基础设施目录：「不是项目，但根下得有」。
@@ -458,6 +536,8 @@ def dir_owners() -> dict:
         owners[ext.name] = f"扩展（EXTENSIONS 里的 {ext.name}，宿于 {ext.host}）"
     for software in SOFTWARE_PROJECTS:
         owners[software.name] = f"软件子项目（SOFTWARE_PROJECTS 里的 {software.name}）"
+    for library in SHARED_LIBRARIES:
+        owners[library.name] = f"共享库（SHARED_LIBRARIES 里的 {library.name}）"
     for external in EXTERNAL_PROJECTS:
         owners[external.name] = f"独立仓库（EXTERNAL_PROJECTS 里的 {external.name}）"
     for name, reason in INFRA_DIRS.items():
