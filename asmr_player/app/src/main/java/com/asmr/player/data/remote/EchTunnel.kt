@@ -4,6 +4,7 @@ import com.asmr.player.util.AppLog
 import android.net.Uri
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -20,7 +21,7 @@ object EchTunnel {
     private const val DEFAULT_ECH =
         "AEX+DQBB8AAgACBQtB3/bF2MkiwRKDn2FbKQD5Xovg4XyRyecJV8EQBgHQAEAAEAAQASY2xvdWRm" +
             "bGFyZS1lY2guY29tAAA="
-    private const val ECH_TTL_MS = 30 * 60 * 1000L
+    private const val ECH_MISS_TTL_MS = 5 * 60 * 1000L
 
     private val probeClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -28,21 +29,32 @@ object EchTunnel {
         .build()
 
     @Volatile private var port = 0
-    @Volatile private var echConfig = DEFAULT_ECH
-    @Volatile private var fetchedAt = 0L
+    private val echByHost = java.util.concurrent.ConcurrentHashMap<String, EchEntry>()
+    private val echLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private val echMissAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var started = false
 
-    /** 上次握手成功的 IP，下次优先尝试，避免每个请求都从列表第一个开始重试。 */
-    @Volatile private var preferredIp: String? = null
+    private val preferredByHost = java.util.concurrent.ConcurrentHashMap<String, String>()
     private const val IP_COOLDOWN_MS = 10L * 60 * 1000
-    private const val MAX_RACE = 4
-    private const val RACE_DEADLINE_MS = 9_000L
+    private const val MAX_OPEN = 3
+    private const val OPEN_GAP_MS = 120L
+    private const val OPEN_START_GAP_MS = 200L
+    private const val SOFT_COOLDOWN_MS = 60L * 1000
+    private const val RETRY_GAP_MS = 350L
+    private const val SEED_REFRESH_GAP_MS = 30_000L
     private val ipFailedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val racePool = java.util.concurrent.Executors.newFixedThreadPool(8) { runnable ->
-        Thread(runnable, "ech-race").apply { isDaemon = true }
+    private val ipSoftBadAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val openGate = java.util.concurrent.Semaphore(1)
+    private val apiRequestGate = java.util.concurrent.Semaphore(1)
+    private val openStartLock = Any()
+    private var lastOpenAt = 0L
+    private val connPool = java.util.concurrent.Executors.newFixedThreadPool(8) { runnable ->
+        Thread(runnable, "ech-conn").apply { isDaemon = true }
     }
 
-    private data class TunnelOpen(val ip: String, val handle: Long)
+    private data class TunnelOpen(val ip: String, val handle: Long, val status: Int = 200)
+
+    private data class EchEntry(val value: String, val at: Long, val ttlMs: Long)
 
     val ready: Boolean get() = port > 0
 
@@ -61,9 +73,8 @@ object EchTunnel {
             val server = ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
             socketServer = server
             port = server.localPort
-            thread(name = "ech-config", isDaemon = true) {
-                runCatching { refreshEchConfig(force = true) }
-            }
+            prefetch(Upstream.API_HOST)
+            prefetch(Upstream.MEDIA_HOST)
             while (!server.isClosed) {
                 val socket = try {
                     server.accept()
@@ -76,7 +87,7 @@ object EchTunnel {
                     }
                 }
                 if (socket == null) continue
-                thread(name = "ech-conn", isDaemon = true) { runCatching { serve(socket) } }
+                connPool.execute { runCatching { serve(socket) } }
             }
         } finally {
             // 无论 native 不可用、监听创建失败还是 accept 循环退出，都复位状态，
@@ -99,31 +110,6 @@ object EchTunnel {
         val host = URI(url).host ?: return@runCatching false
         host.endsWith(".asmr.one") || host.contains("niptan")
     }.getOrDefault(false)
-
-    private fun refreshEchConfig(force: Boolean = false) {
-        if (!force && System.currentTimeMillis() - fetchedAt < ECH_TTL_MS) return
-        val endpoints = listOf("https://dns.alidns.com/resolve", "https://223.5.5.5/resolve")
-        for (endpoint in endpoints) {
-            val value = runCatching {
-                val url = endpoint + "?name=cloudflare-ech.com&type=65"
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/dns-json")
-                    .build()
-                probeClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    val body = response.body?.string().orEmpty()
-                    Regex("ech\\s*=\\\\?\"?([A-Za-z0-9+/=_-]+)").find(body)?.groupValues?.get(1)
-                }
-            }.getOrNull()
-            if (!value.isNullOrBlank()) {
-                echConfig = value
-                fetchedAt = System.currentTimeMillis()
-                return
-            }
-        }
-        fetchedAt = System.currentTimeMillis()
-    }
 
     private fun serve(socket: Socket) {
         socket.use {
@@ -152,6 +138,10 @@ object EchTunnel {
                 return
             }
             val host = uri.host
+            if (!host.endsWith(".asmr.one") && !host.contains("niptan")) {
+                writeStatus(output, 403, "Forbidden")
+                return
+            }
             val path = (uri.rawPath ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
             relay(output, host, path, range)
         }
@@ -162,7 +152,7 @@ object EchTunnel {
     private fun markBad(host: String, ip: String) {
         if (ipFailedAt.size > 200) ipFailedAt.clear()
         ipFailedAt[keyOf(host, ip)] = System.currentTimeMillis()
-        if (preferredIp == ip) preferredIp = null
+        if (preferredByHost[host] == ip) preferredByHost.remove(host)
     }
 
     private fun orderByHealth(host: String, list: List<String>): List<String> {
@@ -171,91 +161,191 @@ object EchTunnel {
         while (iterator.hasNext()) {
             if (now - iterator.next().value >= IP_COOLDOWN_MS) iterator.remove()
         }
-        return list.sortedBy { ip ->
-            val failed = ipFailedAt[keyOf(host, ip)] ?: 0L
-            if (now - failed < IP_COOLDOWN_MS) 1 else 0
+        val softIterator = ipSoftBadAt.entries.iterator()
+        while (softIterator.hasNext()) {
+            if (now - softIterator.next().value >= SOFT_COOLDOWN_MS) softIterator.remove()
         }
+        return list.sortedBy { ip ->
+            when {
+                now - (ipFailedAt[keyOf(host, ip)] ?: 0L) < IP_COOLDOWN_MS -> 2
+                now - (ipSoftBadAt[keyOf(host, ip)] ?: 0L) < SOFT_COOLDOWN_MS -> 1
+                else -> 0
+            }
+        }
+    }
+
+    private fun markSoftBad(host: String, ip: String) {
+        if (ipSoftBadAt.size > 200) ipSoftBadAt.clear()
+        ipSoftBadAt[keyOf(host, ip)] = System.currentTimeMillis()
     }
 
     private fun healthSummary(host: String): String {
         val bad = ipFailedAt.entries
             .filter { it.key.startsWith("$host@") }
             .joinToString(",") { it.key.substringAfter('@') }
-        return if (bad.isBlank()) "无失效节点" else "失效=$bad"
+        val soft = ipSoftBadAt.entries
+            .filter { it.key.startsWith("$host@") }
+            .joinToString(",") { it.key.substringAfter('@') }
+        return buildString {
+            append(if (bad.isBlank()) "无失效节点" else "失效=$bad")
+            if (soft.isNotBlank()) append(" 软失效=$soft")
+        }
     }
 
-    private fun race(host: String, path: String, ips: List<String>, range: String?): TunnelOpen? {
-        if (ips.isEmpty()) return null
-        val completion = java.util.concurrent.ExecutorCompletionService<TunnelOpen>(racePool)
-        val winnerTaken = java.util.concurrent.atomic.AtomicBoolean(false)
-        val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
-        ips.forEach { ip ->
-            completion.submit(java.util.concurrent.Callable {
-                val opened = EchNative.open(host, path, ip, echConfig, range, USER_AGENT)
-                if (opened == 0L) {
-                    markBad(host, ip)
-                    AppLog.w("TUNNEL", "$host@$ip 打开失败：${EchNative.lastError() ?: "未知"}")
-                    return@Callable TunnelOpen(ip, 0L)
-                }
-                val code = EchNative.status(opened)
-                if (code in 502..504) {
-                    AppLog.w("TUNNEL", "$host@$ip 返回 $code，换节点")
-                    EchNative.close(opened)
-                    return@Callable TunnelOpen(ip, 0L)
-                }
-                if (!winnerTaken.compareAndSet(false, true) || aborted.get()) {
-                    EchNative.close(opened)
-                    return@Callable TunnelOpen(ip, 0L)
-                }
-                ipFailedAt.remove(keyOf(host, ip))
-                TunnelOpen(ip, opened)
-            })
+    private fun prefetch(host: String) {
+        thread(name = "ech-prefetch", isDaemon = true) {
+            runCatching { echConfigFor(host) }
         }
-        val deadline = System.currentTimeMillis() + RACE_DEADLINE_MS
-        repeat(ips.size) {
-            val remain = deadline - System.currentTimeMillis()
-            if (remain <= 0L) {
-                aborted.set(true)
-                return null
+    }
+
+    private fun echConfigFor(host: String): String = synchronized(echLocks.computeIfAbsent(host) { Any() }) {
+        val now = System.currentTimeMillis()
+        echByHost[host]?.let { if (now - it.at < it.ttlMs) return it.value }
+        if (now - (echMissAt[host] ?: 0L) < ECH_MISS_TTL_MS) return DEFAULT_ECH
+        val fetched = fetchEchForHost(host)
+        if (fetched != null) {
+            echByHost[host] = EchEntry(fetched.first, now, fetched.second)
+            echMissAt.remove(host)
+            AppLog.i("TUNNEL", "$host ECH 配置来自 HTTPS 记录（TTL ${fetched.second / 1000}s）")
+            return fetched.first
+        }
+        echMissAt[host] = now
+        AppLog.w("TUNNEL", "$host 没有可用的 ECH 记录，先用内置配置")
+        DEFAULT_ECH
+    }
+
+    private fun fetchEchForHost(host: String): Pair<String, Long>? {
+        for (endpoint in listOf("https://223.5.5.5/resolve", "https://dns.alidns.com/resolve")) {
+            val value = runCatching {
+                val url = endpoint + "?name=$host&type=65"
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/dns-json")
+                    .build()
+                probeClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body?.string().orEmpty()
+                    val answers = JSONObject(body).optJSONArray("Answer")
+                    val record = (0 until (answers?.length() ?: 0))
+                        .mapNotNull { answers?.optJSONObject(it) }
+                        .firstOrNull { it.optString("data").contains("ech=") }
+                    val ech = record?.optString("data")
+                        ?.let { Regex("ech\\s*=\\\\?\"?([A-Za-z0-9+/=_-]+)").find(it)?.groupValues?.get(1) }
+                    val ttl = record?.optLong("TTL")?.takeIf { it > 0 } ?: 300L
+                    if (ech.isNullOrBlank()) null else ech to (ttl * 1000).coerceIn(120_000L, 600_000L)
+                }
+            }.getOrNull()
+            if (value != null) return value
+        }
+        return null
+    }
+
+    private fun awaitOpenSlot() {
+        synchronized(openStartLock) {
+            val wait = OPEN_START_GAP_MS - (System.currentTimeMillis() - lastOpenAt)
+            if (wait > 0) Thread.sleep(wait)
+            lastOpenAt = System.currentTimeMillis()
+        }
+    }
+
+    private fun openOne(host: String, path: String, ip: String, range: String?, ech: String): TunnelOpen? {
+        awaitOpenSlot()
+        openGate.acquire()
+        val opened = try {
+            EchNative.open(host, path, ip, ech, range, USER_AGENT)
+        } finally {
+            openGate.release()
+        }
+        if (opened == 0L) {
+            val error = EchNative.lastError() ?: "未知"
+            if (error.contains("ECH_REJECTED")) {
+                echByHost.remove(host)
+                echMissAt.remove(host)
+                markSoftBad(host, ip)
+            } else if (error.startsWith("connect ") || error.startsWith("tls handshake")) {
+                markBad(host, ip)
+                SeedProvider.refreshAsync(host, SEED_REFRESH_GAP_MS)
+            } else {
+                markSoftBad(host, ip)
             }
-            val future = completion.poll(remain, TimeUnit.MILLISECONDS) ?: run {
-                aborted.set(true)
-                return null
-            }
-            val result = runCatching { future.get() }.getOrNull() ?: return@repeat
-            if (result.handle != 0L) {
-                AppLog.i("TUNNEL", "$host@${result.ip} 握手成功 健康表=${healthSummary(host)}")
-                return result
-            }
+            AppLog.w("TUNNEL", "$host@$ip 打开失败：$error")
+            return null
+        }
+        val code = EchNative.status(opened)
+        if (code in 502..504) {
+            markSoftBad(host, ip)
+            AppLog.w("TUNNEL", "$host@$ip 上游返回 $code，直接回传")
+            return TunnelOpen(ip, opened, code)
+        }
+        ipFailedAt.remove(keyOf(host, ip))
+        ipSoftBadAt.remove(keyOf(host, ip))
+        return TunnelOpen(ip, opened)
+    }
+
+    private fun openSequential(host: String, path: String, ips: List<String>, range: String?, ech: String): TunnelOpen? {
+        for ((index, ip) in ips.withIndex()) {
+            if (index > 0) Thread.sleep(OPEN_GAP_MS)
+            val opened = openOne(host, path, ip, range, ech) ?: continue
+            if (opened.status in 502..504) return opened
+            AppLog.i("TUNNEL", "$host@$ip 握手成功 健康表=${healthSummary(host)}")
+            return opened
         }
         return null
     }
 
     private fun relay(output: OutputStream, host: String, path: String, range: String?) {
-        refreshEchConfig()
-        var handle = 0L
-        var lastStatus = 0
-        var candidates = orderByHealth(host, SeedProvider.addresses(host))
-        preferredIp?.let { ip -> candidates = listOf(ip) + candidates.filter { it != ip } }
-        val tried = candidates.take(MAX_RACE)
-        val winner = race(host, path, tried, range)
-        if (winner != null) {
-            handle = winner.handle
-            preferredIp = winner.ip
-        } else {
-            preferredIp = null
-            val refreshed = orderByHealth(host, SeedProvider.refresh(host))
-            val second = race(host, path, refreshed.take(MAX_RACE), range)
+        if (!host.endsWith(".asmr.one") || path.startsWith("/api/media/stream")) {
+            relayInner(output, host, path, range)
+            return
+        }
+        apiRequestGate.acquire()
+        try {
+            relayInner(output, host, path, range)
+        } finally {
+            apiRequestGate.release()
+        }
+    }
+
+    private fun relayInner(output: OutputStream, host: String, path: String, range: String?) {
+        val ech = echConfigFor(host)
+        var refreshedAttempts = 0
+        var triedCount = 0
+        val reused = preferredByHost[host]?.let { ip ->
+            val first = openOne(host, path, ip, range, ech)
+            if (first != null) {
+                AppLog.i("TUNNEL", "$host@$ip 复用节点成功")
+                return@let first
+            }
+            Thread.sleep(RETRY_GAP_MS)
+            val second = openOne(host, path, ip, range, ech)
             if (second != null) {
-                handle = second.handle
-                preferredIp = second.ip
+                AppLog.i("TUNNEL", "$host@$ip 复用重试成功")
+                second
+            } else {
+                preferredByHost.remove(host)
+                null
             }
         }
-        if (handle == 0L) {
-            AppLog.e("TUNNEL", "$host 隧道全部失败，尝试 ${tried.size + MAX_RACE} 个节点 健康表=${healthSummary(host)}")
+        var winner = reused
+        if (winner == null) {
+            val tried = orderByHealth(host, SeedProvider.addresses(host)).take(MAX_OPEN)
+            triedCount = tried.size
+            winner = openSequential(host, path, tried, range, ech)
+            if (winner == null) {
+                val refreshed = orderByHealth(host, SeedProvider.refreshThrottled(host))
+                val secondTry = refreshed.take(MAX_OPEN)
+                refreshedAttempts = secondTry.size
+                winner = openSequential(host, path, secondTry, range, ech)
+            }
+        }
+        if (winner == null) {
+            AppLog.e("TUNNEL", "$host 隧道全部失败，尝试 ${triedCount + refreshedAttempts} 个节点 健康表=${healthSummary(host)}")
             writeStatus(output, 502, "Bad Gateway")
             return
         }
+        if (winner.status !in 502..504) preferredByHost[host] = winner.ip
+        val handle = winner.handle
+        var lastStatus = 0
         try {
             val status = EchNative.status(handle).takeIf { it > 0 } ?: 502
             lastStatus = status
@@ -285,6 +375,7 @@ object EchTunnel {
 
             val chunked = EchNative.header(handle, "transfer-encoding")?.contains("chunked", true) == true
             val buffer = ByteArray(32 * 1024)
+            var written = 0L
             if (chunked) {
                 relayChunked(handle, output, buffer)
             } else {
@@ -292,9 +383,15 @@ object EchTunnel {
                     val n = EchNative.read(handle, buffer)
                     if (n <= 0) break
                     output.write(buffer, 0, n)
+                    written += n
                 }
             }
             output.flush()
+            val expected = EchNative.header(handle, "content-length")?.toLongOrNull()
+            if (expected != null && written < expected) {
+                AppLog.w("TUNNEL", "$host@${winner.ip} 响应体不完整 $written/$expected")
+                markSoftBad(host, winner.ip)
+            }
             if (lastStatus >= 400) return
         } finally {
             EchNative.close(handle)

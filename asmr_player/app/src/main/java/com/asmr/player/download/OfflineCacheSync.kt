@@ -280,6 +280,7 @@ object OfflineCacheSync {
                 .mapNotNull { downloads[it.hash] }
                 .filter { entity ->
                     entity.state == DownloadState.DONE &&
+                        !entity.trackHash.startsWith("local-") &&
                         (entity.scriptPath.isBlank() || !DownloadStorage.isReadable(context, entity.scriptPath))
                 }
                 .distinctBy { it.trackHash }

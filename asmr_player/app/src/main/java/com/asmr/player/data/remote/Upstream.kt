@@ -33,7 +33,11 @@ object Upstream {
                 runCatching { InetAddress.getByName(ip) }.getOrNull()
             }
             if (pinned.isNotEmpty()) return pinned
-            return Dns.SYSTEM.lookup(hostname)
+            val fallback = fallbackSeeds.mapNotNull { ip ->
+                runCatching { InetAddress.getByName(ip) }.getOrNull()
+            }
+            if (fallback.isNotEmpty()) return fallback
+            throw java.net.UnknownHostException(hostname)
         }
     }
 

@@ -237,7 +237,7 @@ object OfflineManifest {
         scripts = track.scripts.map { it.url },
     )
 
-    private fun parse(json: JSONObject): WorkManifest? {
+    fun parse(json: JSONObject): WorkManifest? {
         if (json.optInt("schema", 0) != WorkManifest.SCHEMA) return null
         val workId = json.optLong("workId")
         if (workId <= 0L) return null

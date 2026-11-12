@@ -337,10 +337,12 @@ Java_com_asmr_player_data_remote_EchNative_open(
     } else {
         snprintf(req, req_cap, fmt, path, host, ua);
     }
+    set_last_error("request send failed");
     int send_rc = send_all(c->ssl, req, strlen(req));
     free(req);
     if (send_rc != 0) goto fail;
 
+    set_last_error("response header read failed");
     c->head = calloc(1, MAX_HEADER);
     if (!c->head) goto fail;
     while (c->head_len < MAX_HEADER - 1) {

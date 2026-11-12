@@ -142,32 +142,41 @@ class DownloadService : Service() {
         val tree = settings.settings.first().downloadTree
         var lastError = "未知错误"
         urls.forEach { url ->
-            try {
-                if (tree.isNotBlank()) downloadToDocument(entity, url, tree)
-                else downloadToPublic(entity, url)
-                AppLog.i("DL", "完成 ${entity.trackTitle}")
-                return
-            } catch (cancelled: DownloadCancelled) {
-                library.updateDownloadProgress(entity.trackHash, DownloadState.CANCELLED, 0L)
-                return
-            } catch (paused: DownloadPaused) {
-                library.updateDownloadProgress(
-                    entity.trackHash,
-                    DownloadState.PAUSED,
-                    partialSize(entity, tree),
-                )
-                return
-            } catch (treeError: TreePermissionException) {
-                requestDownloadTreePermission()
-                library.updateDownloadProgress(entity.trackHash, DownloadState.FAILED, 0L)
-                library.setDownloadError(entity.trackHash, "所选目录权限失效，请在弹窗中重新选择下载目录")
-                AppLog.e("DL", "SAF 目录权限失效，已请求重新授权", treeError)
-                return
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                lastError = error.message ?: error.javaClass.simpleName
-                AppLog.e("DL", "下载失败 ${entity.trackTitle} @ $url", error)
+            var attempt = 0
+            while (attempt < MAX_ATTEMPTS) {
+                try {
+                    if (tree.isNotBlank()) downloadToDocument(entity, url, tree)
+                    else downloadToPublic(entity, url)
+                    AppLog.i("DL", "完成 ${entity.trackTitle}")
+                    return
+                } catch (cancelled: DownloadCancelled) {
+                    library.updateDownloadProgress(entity.trackHash, DownloadState.CANCELLED, 0L)
+                    return
+                } catch (paused: DownloadPaused) {
+                    library.updateDownloadProgress(
+                        entity.trackHash,
+                        DownloadState.PAUSED,
+                        partialSize(entity, tree),
+                    )
+                    return
+                } catch (treeError: TreePermissionException) {
+                    requestDownloadTreePermission()
+                    library.updateDownloadProgress(entity.trackHash, DownloadState.FAILED, 0L)
+                    library.setDownloadError(entity.trackHash, "所选目录权限失效，请在弹窗中重新选择下载目录")
+                    AppLog.e("DL", "SAF 目录权限失效，已请求重新授权", treeError)
+                    return
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    lastError = error.message ?: error.javaClass.simpleName
+                    attempt++
+                    AppLog.w(
+                        "DL",
+                        "第 ${attempt}/${MAX_ATTEMPTS} 次失败 ${entity.trackTitle} @ $url：$lastError",
+                        error,
+                    )
+                    if (attempt < MAX_ATTEMPTS) delay(RETRY_BASE_DELAY_MS * attempt)
+                }
             }
         }
         library.updateDownloadProgress(entity.trackHash, DownloadState.FAILED, 0L)
@@ -192,10 +201,22 @@ class DownloadService : Service() {
             // 416 = Range 越过文件末尾。只可能是临时文件其实已完整（上次写文档失败留下了它），
             // 若继续保留下次仍会 416，所以清掉临时文件，让下一次尝试从 0 开始。
             if (response.code == 416 && start > 0) {
+                if (entity.totalBytes > 0 && start >= entity.totalBytes) return
                 temp.delete()
                 throw IOException("HTTP 416：临时文件已失效，已清理，重新下载")
             }
             val resumed = response.code == 206 && start > 0
+            if (resumed) {
+                val rangeStart = response.header("Content-Range")
+                    ?.substringAfter("bytes ", "")
+                    ?.substringBefore("-")
+                    ?.trim()
+                    ?.toLongOrNull()
+                if (rangeStart != null && rangeStart != start) {
+                    temp.delete()
+                    throw IOException("Range 起点不一致：$rangeStart != $start")
+                }
+            }
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val body = response.body ?: throw IOException("响应为空")
             val length = body.contentLength()
@@ -221,6 +242,14 @@ class DownloadService : Service() {
                     }
                 }
             }
+            val expected = when {
+                total > 0 -> total
+                entity.totalBytes > 0 -> entity.totalBytes
+                else -> -1L
+            }
+            if (expected > 0 && downloaded != expected) {
+                throw IOException("响应体不完整 $downloaded/$expected")
+            }
         }
     }
 
@@ -232,10 +261,9 @@ class DownloadService : Service() {
         val document = DownloadStorage.createDocument(this, tree, entity.workId, fileName)
             ?: throw TreePermissionException()
         val written = writeDocument(entity, document, temp)
-        library.updateDownloadProgress(entity.trackHash, DownloadState.DONE, written)
         val location = DownloadStorage.locationOf(document)
-        library.replaceDownloadPath(entity.trackHash, location)
-        library.updateDownloadFileName(entity.trackHash, DownloadStorage.displayName(this, location) ?: fileName)
+        val displayName = DownloadStorage.displayName(this, location) ?: fileName
+        library.finishDownload(entity.trackHash, location, displayName, written)
         saveScript(entity)
         saveMetadata(entity)
     }
@@ -263,10 +291,9 @@ class DownloadService : Service() {
             DownloadStorage.delete(this, document.toString())
             throw IOException("落盘校验失败：预期 $written 字节，实际 $published 字节")
         }
-        library.updateDownloadProgress(entity.trackHash, DownloadState.DONE, written)
         val location = DownloadStorage.locationOf(document)
-        library.replaceDownloadPath(entity.trackHash, location)
-        library.updateDownloadFileName(entity.trackHash, DownloadStorage.displayName(this, location) ?: fileName)
+        val displayName = DownloadStorage.displayName(this, location) ?: fileName
+        library.finishDownload(entity.trackHash, location, displayName, written)
         saveScript(entity)
         saveMetadata(entity)
     }
@@ -434,5 +461,7 @@ class DownloadService : Service() {
     companion object {
         private const val CHANNEL_ID = "asmr_download"
         private const val NOTIFICATION_ID = 2001
+        private const val MAX_ATTEMPTS = 3
+        private const val RETRY_BASE_DELAY_MS = 1_000L
     }
 }

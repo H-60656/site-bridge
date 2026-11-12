@@ -11,6 +11,7 @@ import com.asmr.player.domain.WorkItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import com.asmr.player.util.AppLog
@@ -72,6 +73,36 @@ class DownloadManager(
         scope.launch { library.deleteDownload(entity) }
     }
 
+    private suspend fun adoptLocalRow(track: AudioTrack): DownloadEntity? {
+        val rows = library.downloadsOf(track.workId)
+        if (rows.isEmpty()) return null
+        val wanted = normalizeTrackName(track.title)
+        val candidate = rows.firstOrNull { row ->
+            val hash = row.trackHash
+            if (hash == track.hash) return@firstOrNull false
+            if (row.state != DownloadState.DONE) return@firstOrNull false
+            if (!DownloadStorage.isReadable(context, row.storedLocation())) return@firstOrNull false
+            if (hash.startsWith("local-")) {
+                normalizeTrackName(row.fileName) == wanted ||
+                    normalizeTrackName(row.trackTitle) == wanted
+            } else {
+                false
+            }
+        } ?: return null
+        runCatching {
+            library.rekeyDownload(candidate.trackHash, track.hash, track.title, track.workTitle)
+        }.onSuccess {
+            AppLog.i("DL", "沿用本地已有文件 ${candidate.fileName} → ${track.title}")
+            return candidate
+        }.onFailure {
+            AppLog.w("DL", "本地文件接管失败 ${candidate.fileName}：${it.message}")
+        }
+        return null
+    }
+
+    private fun normalizeTrackName(raw: String): String =
+        raw.substringBeforeLast('.').substringAfterLast('/').trim().lowercase()
+
     private fun writeManifest(tracks: List<AudioTrack>, coverPath: String, work: WorkItem?) {
         if (tracks.isEmpty()) return
         val workId = tracks.first().workId
@@ -116,8 +147,17 @@ class DownloadManager(
         if (existing != null) {
             val fileExists = DownloadStorage.isReadable(context, existing.storedLocation())
             if (existing.state == DownloadState.DONE && fileExists) return null
+            val tree = AsmrApp.instance.settings.settings.first().downloadTree
+            val treeLost = tree.isNotBlank() && !DownloadStorage.hasTreePermission(context, tree)
+            if (existing.state == DownloadState.DONE && treeLost &&
+                existing.storedLocation().startsWith("content:")
+            ) {
+                AppLog.w("DL", "下载目录权限失效，暂不重下 ${existing.trackTitle}")
+                return null
+            }
             if (existing.state == DownloadState.RUNNING || existing.state == DownloadState.QUEUED) return null
         }
+        adoptLocalRow(track)?.let { return null }
         val target = File(
             DownloadFiles.directory(context, track.workId),
             DownloadFiles.fileName(track.hash, track.title, "wav"),

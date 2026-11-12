@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.asmr.player.data.remote.BaseUrl
 import com.asmr.player.data.remote.NetworkFactory
+import com.asmr.player.data.translate.TranslationConfig
+import com.asmr.player.data.translate.TranslationProvider
 import com.asmr.player.util.AppLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -61,6 +63,13 @@ data class AppSettings(
     val overlayClickThrough: Boolean = false,
     val wifiOnlyDownload: Boolean = false,
     val autoFavoriteStatus: Boolean = false,
+    val autoTranslateJapanese: Boolean = false,
+    val translationProvider: String = TranslationProvider.FREE.id,
+    val translationApiKey: String = "",
+    val translationAppId: String = "",
+    val translationBaseUrl: String = TranslationConfig.DEFAULT_BASE_URL,
+    val translationModel: String = TranslationConfig.DEFAULT_MODEL,
+    val translationProxyUrl: String = "",
     val subtitleColor: Int = 0xFFF3EC,
     val strictTls: Boolean = false,
     val logExportHours: Int = 24,
@@ -90,6 +99,13 @@ class SettingsStore(private val context: Context) {
         val OVERLAY_CLICK_THROUGH = booleanPreferencesKey("overlay_click_through")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_download")
         val AUTO_FAVORITE = booleanPreferencesKey("auto_favorite_status")
+        val AUTO_TRANSLATE_JAPANESE = booleanPreferencesKey("auto_translate_japanese")
+        val TRANSLATION_PROVIDER = stringPreferencesKey("translation_provider")
+        val TRANSLATION_API_KEY = stringPreferencesKey("translation_api_key")
+        val TRANSLATION_APP_ID = stringPreferencesKey("translation_app_id")
+        val TRANSLATION_BASE_URL = stringPreferencesKey("translation_base_url")
+        val TRANSLATION_MODEL = stringPreferencesKey("translation_model")
+        val TRANSLATION_PROXY_URL = stringPreferencesKey("translation_proxy_url")
         val SUBTITLE_COLOR = intPreferencesKey("subtitle_color")
         val STRICT_TLS = booleanPreferencesKey("strict_tls")
         val LOG_EXPORT_HOURS = intPreferencesKey("log_export_hours")
@@ -119,6 +135,12 @@ class SettingsStore(private val context: Context) {
             put("overlayClickThrough", current.overlayClickThrough)
             put("wifiOnlyDownload", current.wifiOnlyDownload)
             put("autoFavoriteStatus", current.autoFavoriteStatus)
+            put("autoTranslateJapanese", current.autoTranslateJapanese)
+            put("translationProvider", current.translationProvider)
+            put("translationAppId", current.translationAppId)
+            put("translationBaseUrl", current.translationBaseUrl)
+            put("translationModel", current.translationModel)
+            put("translationProxyUrl", current.translationProxyUrl)
             put("subtitleColor", current.subtitleColor)
             put("strictTls", current.strictTls)
             put("logExportHours", current.logExportHours)
@@ -161,6 +183,21 @@ class SettingsStore(private val context: Context) {
             if (json.has("overlayClickThrough")) prefs[Keys.OVERLAY_CLICK_THROUGH] = json.optBoolean("overlayClickThrough")
             if (json.has("wifiOnlyDownload")) prefs[Keys.WIFI_ONLY] = json.optBoolean("wifiOnlyDownload")
             if (json.has("autoFavoriteStatus")) prefs[Keys.AUTO_FAVORITE] = json.optBoolean("autoFavoriteStatus")
+            if (json.has("autoTranslateJapanese")) prefs[Keys.AUTO_TRANSLATE_JAPANESE] = json.optBoolean("autoTranslateJapanese")
+            if (json.has("translationProvider")) {
+                prefs[Keys.TRANSLATION_PROVIDER] = TranslationProvider.fromId(json.optString("translationProvider")).id
+            }
+            if (json.has("translationAppId")) prefs[Keys.TRANSLATION_APP_ID] = json.optString("translationAppId").trim()
+            if (json.has("translationBaseUrl")) {
+                prefs[Keys.TRANSLATION_BASE_URL] = normalizeTranslationBaseUrl(json.optString("translationBaseUrl"))
+            }
+            if (json.has("translationModel")) {
+                prefs[Keys.TRANSLATION_MODEL] = json.optString("translationModel").trim()
+                    .ifBlank { TranslationConfig.DEFAULT_MODEL }
+            }
+            if (json.has("translationProxyUrl")) {
+                prefs[Keys.TRANSLATION_PROXY_URL] = normalizeTranslationProxyUrl(json.optString("translationProxyUrl"))
+            }
             if (json.has("subtitleColor")) prefs[Keys.SUBTITLE_COLOR] = json.optInt("subtitleColor")
             if (json.has("strictTls")) prefs[Keys.STRICT_TLS] = json.optBoolean("strictTls")
             json.optIntIn("logExportHours", 1, 168)?.let { prefs[Keys.LOG_EXPORT_HOURS] = it }
@@ -193,6 +230,13 @@ class SettingsStore(private val context: Context) {
             overlayClickThrough = prefs[Keys.OVERLAY_CLICK_THROUGH] ?: false,
             wifiOnlyDownload = prefs[Keys.WIFI_ONLY] ?: false,
             autoFavoriteStatus = prefs[Keys.AUTO_FAVORITE] ?: false,
+            autoTranslateJapanese = prefs[Keys.AUTO_TRANSLATE_JAPANESE] ?: false,
+            translationProvider = prefs[Keys.TRANSLATION_PROVIDER] ?: TranslationProvider.FREE.id,
+            translationApiKey = prefs[Keys.TRANSLATION_API_KEY].orEmpty(),
+            translationAppId = prefs[Keys.TRANSLATION_APP_ID].orEmpty(),
+            translationBaseUrl = prefs[Keys.TRANSLATION_BASE_URL] ?: TranslationConfig.DEFAULT_BASE_URL,
+            translationModel = prefs[Keys.TRANSLATION_MODEL] ?: TranslationConfig.DEFAULT_MODEL,
+            translationProxyUrl = prefs[Keys.TRANSLATION_PROXY_URL].orEmpty(),
             subtitleColor = prefs[Keys.SUBTITLE_COLOR] ?: 0xFFF3EC,
             strictTls = prefs[Keys.STRICT_TLS] ?: false,
             logExportHours = prefs[Keys.LOG_EXPORT_HOURS] ?: 24,
@@ -286,6 +330,36 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[Keys.AUTO_FAVORITE] = value }
     }
 
+    suspend fun setAutoTranslateJapanese(value: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_TRANSLATE_JAPANESE] = value }
+    }
+
+    suspend fun setTranslationProvider(value: String) {
+        context.dataStore.edit { it[Keys.TRANSLATION_PROVIDER] = TranslationProvider.fromId(value).id }
+    }
+
+    suspend fun setTranslationApiKey(value: String) {
+        context.dataStore.edit { it[Keys.TRANSLATION_API_KEY] = value.trim() }
+    }
+
+    suspend fun setTranslationAppId(value: String) {
+        context.dataStore.edit { it[Keys.TRANSLATION_APP_ID] = value.trim() }
+    }
+
+    suspend fun setTranslationBaseUrl(value: String) {
+        context.dataStore.edit { it[Keys.TRANSLATION_BASE_URL] = normalizeTranslationBaseUrl(value) }
+    }
+
+    suspend fun setTranslationModel(value: String) {
+        context.dataStore.edit {
+            it[Keys.TRANSLATION_MODEL] = value.trim().ifBlank { TranslationConfig.DEFAULT_MODEL }
+        }
+    }
+
+    suspend fun setTranslationProxyUrl(value: String) {
+        context.dataStore.edit { it[Keys.TRANSLATION_PROXY_URL] = normalizeTranslationProxyUrl(value) }
+    }
+
     suspend fun setSleepFade(value: Boolean) {
         context.dataStore.edit { it[Keys.SLEEP_FADE] = value }
     }
@@ -320,4 +394,35 @@ class SettingsStore(private val context: Context) {
         private const val SEPARATOR = "\u0001"
         private const val MAX_SEARCH_HISTORY = 10
     }
+}
+
+fun AppSettings.translationConfig(): TranslationConfig = TranslationConfig(
+    provider = TranslationProvider.fromId(translationProvider),
+    apiKey = translationApiKey,
+    appId = translationAppId,
+    baseUrl = translationBaseUrl,
+    model = translationModel,
+    proxyUrl = translationProxyUrl,
+)
+
+private fun normalizeTranslationBaseUrl(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return TranslationConfig.DEFAULT_BASE_URL
+    val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+    return withScheme.trimEnd('/')
+}
+
+private fun normalizeTranslationProxyUrl(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return ""
+    val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+    return withScheme.trimEnd('/')
 }

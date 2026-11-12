@@ -52,10 +52,14 @@ object TunnelGuard {
         probeAt.set(0L)
     }
 
+    private fun isCover(url: String): Boolean =
+        url.contains("api%2Fcover", true) || url.contains("api/cover", true)
+
     class GuardInterceptor : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val request = chain.request()
-            val tunneled = request.url.host.let { it == "127.0.0.1" || it == "localhost" }
+            val tunneled = request.url.host.let { it == "127.0.0.1" || it == "localhost" } &&
+                !isCover(request.url.toString())
             if (tunneled && !allow()) {
                 throw IOException("隧道冷却中，跳过请求")
             }

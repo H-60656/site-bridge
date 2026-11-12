@@ -55,6 +55,7 @@ fun CoverImage(
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     val resolve = LocalCoverResolver.current
+    val cacheKey = remember(path) { path.orEmpty().takeIf { it.startsWith("http") } }
     val url = remember(path, resolve) {
         val raw = path.orEmpty()
         val resolved = if (raw.isBlank()) "" else resolve(raw)
@@ -80,6 +81,8 @@ fun CoverImage(
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(url)
+                    .diskCacheKey(cacheKey)
+                    .memoryCacheKey(cacheKey)
                     .crossfade(220)
                     .build(),
                 contentDescription = null,

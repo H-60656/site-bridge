@@ -2,6 +2,8 @@ package com.asmr.player.data.local
 
 import android.content.Context
 import com.asmr.player.domain.AudioTrack
+import com.asmr.player.domain.ScriptLanguage
+import com.asmr.player.domain.ScriptLanguageRules
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.domain.WorkDetail
 import com.asmr.player.domain.WorkItem
@@ -59,6 +61,7 @@ object WorkDetailCache {
             put("coverPath", detail.work.coverPath)
             put("thumbPath", detail.work.thumbPath)
             put("language", detail.work.languageLabel.orEmpty())
+            put("hasSubtitle", detail.work.hasSubtitle)
         })
         put("authors", JSONArray().apply { detail.authorNames.forEach { put(it) } })
         put("price", detail.price)
@@ -80,6 +83,7 @@ object WorkDetailCache {
                                 put("url", script.url)
                                 put("title", script.title)
                                 put("folders", JSONArray().apply { script.folders.forEach { put(it) } })
+                                put("language", script.language.name)
                             })
                         }
                     })
@@ -106,6 +110,7 @@ object WorkDetailCache {
             coverPath = work.optString("coverPath"),
             thumbPath = work.optString("thumbPath").ifBlank { work.optString("coverPath") },
             languageLabel = work.optString("language").ifBlank { null },
+            hasSubtitle = work.optBoolean("hasSubtitle"),
         )
         val tracks = json.optJSONArray("tracks")?.let { array ->
             List(array.length()) { index -> array.optJSONObject(index) }.mapNotNull { item ->
@@ -128,10 +133,16 @@ object WorkDetailCache {
                             script ?: return@mapNotNull null
                             val url = script.optString("url")
                             if (url.isBlank()) return@mapNotNull null
+                            val title = script.optString("title")
+                            val folders = script.optJSONArray("folders").strings()
+                            val language = script.optString("language")
+                                .takeIf { it.isNotBlank() }
+                                ?.let { runCatching { ScriptLanguage.valueOf(it) }.getOrNull() }
                             ScriptRef(
                                 url = url,
-                                title = script.optString("title"),
-                                folders = script.optJSONArray("folders").strings(),
+                                title = title,
+                                folders = folders,
+                                language = language ?: ScriptLanguageRules.infer(title, folders),
                             )
                         }
                     }.orEmpty(),

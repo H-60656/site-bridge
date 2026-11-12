@@ -54,7 +54,7 @@ object CacheJanitor {
 
     private fun trim(dir: File, activeParts: Set<String>) {
         val files = dir.walkTopDown()
-            .filter { it.isFile && !it.absolutePath.contains("/image_cache/") }
+            .filter { it.isFile && !it.absolutePath.contains("/image_cache/") && !it.absolutePath.contains("/translation/") }
             .toList()
         var total = files.sumOf { it.length() }
         if (total <= MAX_CACHE_BYTES) return

@@ -26,7 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -107,6 +109,7 @@ fun PlayerScreen(
     val scriptState by viewModel.script.collectAsStateWithLifecycle()
     val subtitleTimingOffset by viewModel.subtitleTimingOffset.collectAsStateWithLifecycle()
     val scriptOptions by viewModel.options.collectAsStateWithLifecycle()
+    val hasScript = state.scripts.isNotEmpty() || scriptState.text.isNotBlank()
     val languageRecommendation by viewModel.languageRecommendation.collectAsStateWithLifecycle()
     val library = LocalApp.current.library
     val favorites by library.favorites.collectAsStateWithLifecycle(emptyList())
@@ -167,13 +170,13 @@ fun PlayerScreen(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(
-                    onClick = { sheet = PlayerSheet.SCRIPT },
-                    enabled = state.scripts.isNotEmpty(),
+                    onClick = { if (hasScript) sheet = PlayerSheet.SCRIPT },
+                    enabled = hasScript,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ClosedCaption,
-                        contentDescription = "台本字幕",
-                        tint = if (state.scripts.isNotEmpty()) TextSecondary else Color(0x33FFFFFF),
+                        contentDescription = "字幕",
+                        tint = if (hasScript) TextSecondary else Color(0x33FFFFFF),
                     )
                 }
                 IconButton(onClick = { sheet = PlayerSheet.QUEUE }) {
@@ -216,6 +219,39 @@ fun PlayerScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+
+                if (scriptState.translating) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0x1FC8A46A),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(17.dp),
+                                color = Coral,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(9.dp))
+                            Column {
+                                Text(
+                                    text = "翻译字幕中…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFE8D3A8),
+                                )
+                                Text(
+                                    text = translationStatusText(scriptState),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (languageRecommendation == null && state.artist.isNotBlank()) {
                     val key = LanguageVersionAdvisor.searchKey(state.artist)
@@ -448,10 +484,14 @@ fun PlayerScreen(
                     onClick = { sheet = PlayerSheet.SLEEP },
                 )
                 PlayerPill(
-                    text = if (state.scripts.isNotEmpty()) "台本" else "无台本",
+                    text = when {
+                        scriptState.translating -> "翻译中"
+                        hasScript -> "字幕"
+                        else -> "无字幕"
+                    },
                     icon = Icons.Rounded.ClosedCaption,
                     active = scriptState.text.isNotBlank(),
-                    onClick = { if (state.scripts.isNotEmpty()) sheet = PlayerSheet.SCRIPT },
+                    onClick = { if (hasScript) sheet = PlayerSheet.SCRIPT },
                 )
                 PlayerPill(
                     text = "${state.queue.size} 首队列",
@@ -519,6 +559,9 @@ fun PlayerScreen(
                 viewModel.jumpToQueue(it)
                 sheet = null
             },
+            onMove = viewModel::moveQueueItem,
+            onRemove = viewModel::removeQueueItem,
+            onClearOthers = viewModel::clearQueueExceptCurrent,
             onDismiss = { sheet = null },
         )
         null -> Unit
@@ -696,6 +739,9 @@ private fun SleepSheet(
 private fun QueueSheet(
     state: PlayerUiState,
     onSelect: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onRemove: (Int) -> Unit,
+    onClearOthers: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -712,6 +758,13 @@ private fun QueueSheet(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = onClearOthers, enabled = state.queue.size > 1) {
+                    Text(
+                        "清空其他",
+                        color = if (state.queue.size > 1) Coral else TextSecondary,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
                 Text(
                     text = "${state.queue.size} 首",
                     style = MaterialTheme.typography.bodyMedium,
@@ -719,6 +772,14 @@ private fun QueueSheet(
                 )
             }
             Spacer(Modifier.height(8.dp))
+            if (state.queue.isEmpty()) {
+                Text(
+                    text = "队列为空，从作品页的音轨右侧加入队列",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+            }
             LazyColumn(modifier = Modifier.height(420.dp)) {
                 itemsIndexed(state.queue, key = { index, entry -> "${entry.mediaId}#$index" }) { index, entry ->
                     Row(
@@ -727,7 +788,7 @@ private fun QueueSheet(
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onSelect(index) }
                             .background(if (entry.isCurrent) Color(0x14FF9E80) else Color.Transparent)
-                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                            .padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -745,11 +806,47 @@ private fun QueueSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = entry.artist,
+                                text = if (entry.isCurrent) "${entry.artist} · 正在播放" else entry.artist,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMove(index, index - 1) },
+                            enabled = index > 0,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "上移",
+                                tint = if (index > 0) TextSecondary else Color(0x33FFFFFF),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMove(index, index + 1) },
+                            enabled = index < state.queue.lastIndex,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "下移",
+                                tint = if (index < state.queue.lastIndex) TextSecondary else Color(0x33FFFFFF),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRemove(index) },
+                            enabled = !entry.isCurrent,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "移出队列",
+                                tint = if (entry.isCurrent) Color(0x33FFFFFF) else TextSecondary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -776,6 +873,21 @@ private fun SubtitleChip(text: String, onClick: () -> Unit) {
 
 private fun sleepLabel(sleep: SleepState): String =
     if (sleep.untilTrackEnd) "播完停止" else "剩余 ${formatMillis(sleep.remainingMs)}"
+
+private fun translationStatusText(state: ScriptUiState): String {
+    val progress = if (state.translationTotal > 0) {
+        "${state.translationDone}/${state.translationTotal} 句 · "
+    } else {
+        ""
+    }
+    val eta = when {
+        state.translationEtaMs <= 0L -> "即将完成"
+        state.translationEtaMs < 1_000L -> "预计不到 1 秒"
+        state.translationEtaMs < 60_000L -> "预计约 ${(state.translationEtaMs + 999L) / 1_000L} 秒"
+        else -> "预计约 ${(state.translationEtaMs + 59_999L) / 60_000L} 分钟"
+    }
+    return "$progress$eta"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -807,7 +919,7 @@ private fun ScriptSheet(
     ) {
         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(
-                text = if (state.language.isBlank()) "台本 / 字幕" else "台本 / 字幕 · ${state.language}",
+                text = if (state.language.isBlank()) "字幕" else "字幕 · ${state.language}",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
             )
@@ -885,7 +997,7 @@ private fun ScriptSheet(
                         .verticalScroll(rememberScrollState()),
                 )
                 else -> Text(
-                    text = "这条音轨没有附带台本",
+                    text = "这条音轨没有附带字幕",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )

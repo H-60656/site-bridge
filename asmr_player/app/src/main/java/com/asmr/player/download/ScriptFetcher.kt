@@ -6,6 +6,7 @@ import com.asmr.player.data.local.DownloadEntity
 import com.asmr.player.data.local.storedLocation
 import com.asmr.player.data.remote.EchTunnel
 import com.asmr.player.data.remote.Upstream
+import com.asmr.player.data.script.ScriptTextDecoder
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.util.AppLog
 import com.asmr.player.ui.screens.player.ScriptParser
@@ -19,7 +20,7 @@ object ScriptFetcher {
     suspend fun save(context: Context, entity: DownloadEntity, tree: String): Boolean {
         val candidates = (ScriptRef.decode(entity.scripts).ifEmpty {
             com.asmr.player.data.local.WorkCache.readScripts(context, entity.workId)
-        }).take(MAX_CANDIDATES)
+        }).sortedBy { it.language.rank }.take(MAX_CANDIDATES)
         if (candidates.isEmpty()) return false
         var bestScore = Int.MAX_VALUE
         var bestText = ""
@@ -68,7 +69,7 @@ object ScriptFetcher {
         }
         val audioName = DownloadStorage.displayName(context, entity.storedLocation())
             ?: entity.fileName
-        val name = audioName.substringBeforeLast('.') + ".vtt"
+        val name = TrackNames.stripExtensions(audioName) + ".vtt"
         val document = if (tree.isBlank()) {
             DownloadStorage.createPublicDocument(context, entity.workId, name)
         } else {
@@ -87,7 +88,9 @@ object ScriptFetcher {
             )
             .build()
         Upstream.api.newCall(request).execute().use { response ->
-            if (response.isSuccessful) response.body?.string() else null
+            if (!response.isSuccessful) return null
+            val bytes = response.body?.bytes() ?: return null
+            ScriptTextDecoder.decode(bytes, response.header("Content-Type"))
         }
     }.getOrNull()
 }

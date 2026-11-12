@@ -33,6 +33,7 @@ class PlaybackService : MediaSessionService() {
 
     private lateinit var player: ExoPlayer
     private var session: MediaSession? = null
+    private var restoring = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var historyJob: Job? = null
     private fun hideLyrics() {
@@ -82,8 +83,13 @@ class PlaybackService : MediaSessionService() {
                 saveSession()
             }
         }
+
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) saveSession()
+        }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         startLyrics()
@@ -156,14 +162,14 @@ class PlaybackService : MediaSessionService() {
                     lyricsOverlay.hide()
                     return@collect
                 }
-                val url = state.scripts.first().url
+                val url = state.scripts.minByOrNull { it.language.rank }?.url ?: return@collect
                 if (url != cachedUrl) {
                     cachedUrl = url
                     cues = AsmrApp.instance.asmr.scriptText(url).getOrNull()
                         ?.let(com.asmr.player.ui.screens.player.ScriptParser::parse)
                         .orEmpty()
                 }
-                // 与播放页/台本面板一致：正值让歌词延后（落后音频）出现。
+                // 与播放页/字幕面板一致：正值让歌词延后（落后音频）出现。
                 val adjusted = state.positionMs - timingOffsetMs
                 val index = cues.indexOfLast { adjusted >= it.startMs }
                 val text = if (index >= 0) cues[index].text else null
@@ -220,21 +226,31 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun saveSession() {
+        if (restoring) return
         if (player.mediaItemCount <= 0) return
-        val item = player.currentMediaItem ?: return
-        val extras = item.mediaMetadata.extras ?: return
-        val workId = extras.getLong(PlaybackExtras.KEY_WORK_ID)
-        if (workId <= 0L) return
-        val hashes = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+        val items = (0 until player.mediaItemCount).mapNotNull { position ->
+            val item = runCatching { player.getMediaItemAt(position) }.getOrNull()
+                ?: return@mapNotNull null
+            val extras = item.mediaMetadata.extras ?: return@mapNotNull null
+            val workId = extras.getLong(PlaybackExtras.KEY_WORK_ID)
+            if (workId <= 0L) return@mapNotNull null
+            SavedQueueItem(
+                workId = workId,
+                hash = extras.getString(PlaybackExtras.KEY_TRACK_HASH) ?: item.mediaId,
+                title = item.mediaMetadata.title?.toString().orEmpty(),
+                artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                coverPath = extras.getString(PlaybackExtras.KEY_COVER_PATH).orEmpty(),
+                nsfw = extras.getBoolean(PlaybackExtras.KEY_NSFW),
+                folders = item.mediaMetadata.albumTitle?.toString().orEmpty(),
+            )
+        }
+        if (items.isEmpty()) return
         PlayerSession.save(
             this,
             SavedSession(
-                workId = workId,
-                coverPath = extras.getString(PlaybackExtras.KEY_COVER_PATH).orEmpty(),
-                nsfw = extras.getBoolean(PlaybackExtras.KEY_NSFW),
+                items = items,
                 index = player.currentMediaItemIndex,
                 positionMs = player.currentPosition,
-                hashes = hashes,
                 updatedAt = System.currentTimeMillis(),
             ),
         )
@@ -249,21 +265,45 @@ class PlaybackService : MediaSessionService() {
                 AppLog.i("PLAY", "无可恢复会话")
                 return@launch
             }
-            val tracks = AsmrApp.instance.asmr.tracks(saved.workId).getOrNull() ?: return@launch
-            if (tracks.isEmpty()) return@launch
-            val ordered = tracks.filter { it.hash in saved.hashes }
-                .sortedBy { saved.hashes.indexOf(it.hash) }
-            if (ordered.isEmpty()) return@launch
-            val items = PlaybackQueue(AsmrApp.instance.asmr, AsmrApp.instance.library)
-                .build(ordered, saved.coverPath, saved.nsfw)
-            val target = ordered.getOrNull(saved.index)?.hash
-            val index = saved.hashes.indexOf(target ?: ordered.first().hash).coerceIn(0, items.lastIndex)
-            player.setMediaItems(items, index, saved.positionMs.coerceAtLeast(0L))
+            val asmr = AsmrApp.instance.asmr
+            val tracksByWork = mutableMapOf<Long, List<AudioTrack>?>()
+            val resolved = saved.items.mapNotNull { entry ->
+                val tracks = tracksByWork.getOrPut(entry.workId) {
+                    asmr.tracks(entry.workId).getOrNull()
+                }
+                val track = tracks?.firstOrNull { it.hash == entry.hash }
+                if (track == null) null else entry to track
+            }
+            if (resolved.isEmpty()) return@launch
+            val queue = PlaybackQueue(asmr, AsmrApp.instance.library)
+            val built = resolved.groupBy { it.second.workId }.flatMap { (_, group) ->
+                val items = queue.build(
+                    group.map { it.second },
+                    group.first().first.coverPath,
+                    group.first().first.nsfw,
+                )
+                group.mapIndexedNotNull { position, pair ->
+                    items.getOrNull(position)?.let {
+                        "${pair.second.workId}:${pair.second.hash}" to it
+                    }
+                }
+            }.toMap()
+            val items = saved.items.mapNotNull { built["${it.workId}:${it.hash}"] }
+            if (items.isEmpty()) return@launch
+            val target = saved.items.getOrNull(saved.index)
+                ?.let { built["${it.workId}:${it.hash}"] }
+            val index = target?.let { items.indexOf(it) }?.takeIf { it >= 0 } ?: 0
+            restoring = true
+            player.setMediaItems(items, index, if (target != null) saved.positionMs.coerceAtLeast(0L) else 0L)
             player.playWhenReady = false
             player.prepare()
+            scope.launch {
+                delay(2_000L)
+                restoring = false
+            }
             AppLog.i(
                 "PLAY",
-                "恢复会话 work=${saved.workId} 队列=${items.size} index=$index pos=${saved.positionMs}ms",
+                "恢复会话 队列=${items.size} index=$index pos=${saved.positionMs}ms",
             )
         }
     }

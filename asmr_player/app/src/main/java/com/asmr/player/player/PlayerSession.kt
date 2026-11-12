@@ -4,13 +4,20 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class SavedSession(
+data class SavedQueueItem(
     val workId: Long,
+    val hash: String,
+    val title: String,
+    val artist: String,
     val coverPath: String,
     val nsfw: Boolean,
+    val folders: String,
+)
+
+data class SavedSession(
+    val items: List<SavedQueueItem>,
     val index: Int,
     val positionMs: Long,
-    val hashes: List<String>,
     val updatedAt: Long,
 )
 
@@ -21,15 +28,24 @@ object PlayerSession {
     private const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
     fun save(context: Context, session: SavedSession) {
-        if (session.workId <= 0L || session.hashes.isEmpty()) return
+        if (session.items.isEmpty()) return
         val json = JSONObject().apply {
-            put("workId", session.workId)
-            put("coverPath", session.coverPath)
-            put("nsfw", session.nsfw)
             put("index", session.index)
             put("positionMs", session.positionMs)
             put("updatedAt", session.updatedAt)
-            put("hashes", JSONArray().apply { session.hashes.forEach { put(it) } })
+            put("items", JSONArray().apply {
+                session.items.forEach { item ->
+                    put(JSONObject().apply {
+                        put("workId", item.workId)
+                        put("hash", item.hash)
+                        put("title", item.title)
+                        put("artist", item.artist)
+                        put("coverPath", item.coverPath)
+                        put("nsfw", item.nsfw)
+                        put("folders", item.folders)
+                    })
+                }
+            })
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
@@ -42,15 +58,44 @@ object PlayerSession {
             .getString(KEY, null) ?: return null
         return runCatching {
             val json = JSONObject(text)
+            val items = json.optJSONArray("items")?.let { array ->
+                List(array.length()) { position ->
+                    array.optJSONObject(position)?.let { item ->
+                        SavedQueueItem(
+                            workId = item.optLong("workId"),
+                            hash = item.optString("hash"),
+                            title = item.optString("title"),
+                            artist = item.optString("artist"),
+                            coverPath = item.optString("coverPath"),
+                            nsfw = item.optBoolean("nsfw"),
+                            folders = item.optString("folders"),
+                        )
+                    }
+                }.filterNotNull()
+            }.orEmpty()
+            val restored = items.ifEmpty {
+                val workId = json.optLong("workId")
+                val coverPath = json.optString("coverPath")
+                val nsfw = json.optBoolean("nsfw")
+                json.optJSONArray("hashes")?.let { array ->
+                    List(array.length()) { position ->
+                        SavedQueueItem(
+                            workId = workId,
+                            hash = array.optString(position),
+                            title = "",
+                            artist = "",
+                            coverPath = coverPath,
+                            nsfw = nsfw,
+                            folders = "",
+                        )
+                    }
+                }.orEmpty()
+            }
+            if (restored.isEmpty()) return@runCatching null
             val session = SavedSession(
-                workId = json.optLong("workId"),
-                coverPath = json.optString("coverPath"),
-                nsfw = json.optBoolean("nsfw"),
+                items = restored,
                 index = json.optInt("index"),
                 positionMs = json.optLong("positionMs"),
-                hashes = json.optJSONArray("hashes")?.let { array ->
-                    List(array.length()) { array.optString(it) }
-                }.orEmpty(),
                 updatedAt = json.optLong("updatedAt"),
             )
             if (System.currentTimeMillis() - session.updatedAt > MAX_AGE_MS) null else session

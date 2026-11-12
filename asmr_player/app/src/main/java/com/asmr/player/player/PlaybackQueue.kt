@@ -7,6 +7,8 @@ import com.asmr.player.data.repo.AsmrRepository
 import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.ScriptRef
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -19,7 +21,7 @@ class PlaybackQueue(
         tracks: List<AudioTrack>,
         coverPath: String,
         nsfw: Boolean = false,
-    ): List<MediaItem> {
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
         val mode = asmr.mode.value
         val baseUrl = asmr.proxyBase()
         // 一次批量查询替代逐轨查询（大队列时原先要发 N 次 Room 请求）。
@@ -33,7 +35,7 @@ class PlaybackQueue(
                     library.mergeSharedScripts(workId, detail.tracks.flatMap { it.scripts })
                 }.orEmpty()
         }
-        return tracks.map { track ->
+        tracks.map { track ->
             val download = downloads[track.hash]?.takeIf { it.state == DownloadState.DONE }
             val stored = download?.storedLocation()
             val useLocal = stored != null && (stored.startsWith("content:") || File(stored).exists())
@@ -50,7 +52,7 @@ class PlaybackQueue(
             val scripts = when {
                 download != null -> localScript?.let {
                     listOf(ScriptRef(if (it.startsWith("content:")) it else "file://$it", track.title, track.folders))
-                }.orEmpty()
+                } ?: readableRefs.takeIf { it.isNotEmpty() } ?: shared
                 readableRefs.isNotEmpty() -> readableRefs
                 else -> shared
             }
@@ -64,6 +66,12 @@ class PlaybackQueue(
             )
         }
     }
+
+    suspend fun buildItem(
+        track: AudioTrack,
+        coverPath: String,
+        nsfw: Boolean = track.nsfw,
+    ): MediaItem = build(listOf(track), coverPath, nsfw).first()
 
     suspend fun resumePosition(trackHash: String, workId: Long): Long = library.positionOf(trackHash, workId)
 }

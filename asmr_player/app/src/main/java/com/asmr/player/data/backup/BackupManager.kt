@@ -7,12 +7,16 @@ import androidx.room.withTransaction
 import com.asmr.player.AsmrApp
 import com.asmr.player.data.local.AppDatabase
 import com.asmr.player.player.PlayerSession
+import com.asmr.player.player.SavedQueueItem
 import com.asmr.player.player.SavedSession
 import com.asmr.player.data.local.FavoriteEntity
 import com.asmr.player.data.local.HistoryEntity
 import com.asmr.player.data.local.DownloadEntity
 import com.asmr.player.data.local.DownloadState
 import com.asmr.player.data.local.WorkCache
+import com.asmr.player.data.local.storedLocation
+import com.asmr.player.download.DownloadStorage
+import com.asmr.player.download.TrackNames
 import com.asmr.player.util.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -59,13 +63,28 @@ object BackupManager {
             put("settings", AsmrApp.instance.settings.exportMap())
             PlayerSession.load(context)?.let { session ->
                 put("session", JSONObject().apply {
-                    put("workId", session.workId)
-                    put("coverPath", session.coverPath)
-                    put("nsfw", session.nsfw)
                     put("index", session.index)
                     put("positionMs", session.positionMs)
                     put("updatedAt", session.updatedAt)
-                    put("hashes", JSONArray().apply { session.hashes.forEach { put(it) } })
+                    put("workId", session.items.first().workId)
+                    put("coverPath", session.items.first().coverPath)
+                    put("nsfw", session.items.first().nsfw)
+                    put("hashes", JSONArray().apply {
+                        session.items.forEach { put(it.hash) }
+                    })
+                    put("items", JSONArray().apply {
+                        session.items.forEach { item ->
+                            put(JSONObject().apply {
+                                put("workId", item.workId)
+                                put("hash", item.hash)
+                                put("title", item.title)
+                                put("artist", item.artist)
+                                put("coverPath", item.coverPath)
+                                put("nsfw", item.nsfw)
+                                put("folders", item.folders)
+                            })
+                        }
+                    })
                 })
             }
         }
@@ -95,16 +114,43 @@ object BackupManager {
         }
         val settings = json.optJSONObject("settings")
         val savedSession = json.optJSONObject("session")?.let { obj ->
-            val hashes = obj.optJSONArray("hashes")?.let { array ->
-                List(array.length()) { array.optString(it) }
+            val items = obj.optJSONArray("items")?.let { array ->
+                List(array.length()) { position ->
+                    array.optJSONObject(position)?.let { item ->
+                        SavedQueueItem(
+                            workId = item.optLong("workId"),
+                            hash = item.optString("hash"),
+                            title = item.optString("title"),
+                            artist = item.optString("artist"),
+                            coverPath = item.optString("coverPath"),
+                            nsfw = item.optBoolean("nsfw"),
+                            folders = item.optString("folders"),
+                        )
+                    }
+                }.filterNotNull()
             }.orEmpty()
-            if (hashes.isEmpty()) null else SavedSession(
-                workId = obj.optLong("workId"),
-                coverPath = obj.optString("coverPath"),
-                nsfw = obj.optBoolean("nsfw"),
+            val restored = items.ifEmpty {
+                val workId = obj.optLong("workId")
+                val coverPath = obj.optString("coverPath")
+                val nsfw = obj.optBoolean("nsfw")
+                obj.optJSONArray("hashes")?.let { array ->
+                    List(array.length()) { position ->
+                        SavedQueueItem(
+                            workId = workId,
+                            hash = array.optString(position),
+                            title = "",
+                            artist = "",
+                            coverPath = coverPath,
+                            nsfw = nsfw,
+                            folders = "",
+                        )
+                    }
+                }.orEmpty()
+            }
+            if (restored.isEmpty()) null else SavedSession(
+                items = restored,
                 index = obj.optInt("index"),
                 positionMs = obj.optLong("positionMs"),
-                hashes = hashes,
                 updatedAt = obj.optLong("updatedAt").takeIf { it > 0 }
                     ?: System.currentTimeMillis(),
             )
@@ -247,6 +293,13 @@ object BackupManager {
                 val workId = item.optLong("workId")
                 if (hash.isBlank() || workId <= 0L) return@runCatching
                 if (db.downloads().find(hash) != null) return@runCatching
+                val title = item.optString("trackTitle")
+                val local = db.downloads().byWork(workId).any { row ->
+                    row.state == DownloadState.DONE &&
+                        DownloadStorage.isReadable(context, row.storedLocation()) &&
+                        TrackNames.normalize(row.trackTitle.ifBlank { row.fileName }) == TrackNames.normalize(title)
+                }
+                if (local) return@runCatching
                 db.downloads().upsert(
                     DownloadEntity(
                         trackHash = hash,

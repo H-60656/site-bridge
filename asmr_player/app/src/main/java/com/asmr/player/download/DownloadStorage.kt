@@ -14,6 +14,11 @@ import java.io.File
 
 object DownloadStorage {
 
+    fun hasTreePermission(context: Context, tree: String): Boolean =
+        tree.isBlank() || context.contentResolver.persistedUriPermissions.any {
+            it.uri.toString() == tree && it.isReadPermission
+        }
+
     fun hasNoMedia(workId: Long): Boolean = runCatching {
         val root = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ASMR")
         File(root, ".nomedia").exists() || File(File(root, workId.toString()), ".nomedia").exists()
@@ -72,13 +77,14 @@ object DownloadStorage {
                 AppLog.w("DL", "清理残留文件失败：${file.name}")
             }
         } }
-        if (workId > 0L) purgeMediaStore(context, workId, matches)
+        if (workId > 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) purgeMediaStore(context, workId, matches)
         if (storedPath.startsWith("content:")) {
             val uri = Uri.parse(storedPath)
             if (DocumentsContract.isDocumentUri(context, uri)) purgeSaf(context, uri, matches)
         }
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun purgeMediaStore(context: Context, workId: Long, matches: (String) -> Boolean) {
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val paths = arrayOf(
@@ -305,7 +311,7 @@ object DownloadStorage {
                 if (!audioName.isNullOrBlank()) names += audioName.substringBeforeLast('.') + ".vtt"
                 if (DocumentsContract.isDocumentUri(context, uri)) {
                     deleteSafChildren(context, uri, names)
-                } else {
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     deleteMediaStoreChildren(context, uri, names)
                 }
             }
@@ -351,6 +357,7 @@ object DownloadStorage {
         }.onFailure { AppLog.e("DL", "查询附属文件失败", it) }
     }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun deleteMediaStoreChildren(context: Context, fileUri: Uri, names: Set<String>) {
         val relativePath = runCatching {
             context.contentResolver.query(fileUri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)

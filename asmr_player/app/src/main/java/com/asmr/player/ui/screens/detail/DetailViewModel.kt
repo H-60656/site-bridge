@@ -136,6 +136,29 @@ class DetailViewModel(
         downloadManager.enqueue(track.copy(nsfw = detail.work.nsfw), detail.work.coverPath, detail.work)
     }
 
+    fun queueNext(track: AudioTrack) = enqueue(track, true)
+
+    fun queueEnd(track: AudioTrack) = enqueue(track, false)
+
+    fun queueAll() {
+        val detail = _state.value.detail ?: return
+        val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, _state.value.selectedVersion)
+        val scoped = if (_state.value.selectedVersion == null) AudioOrdering.bestGroup(tracks) else tracks
+        if (scoped.isEmpty()) return
+        viewModelScope.launch {
+            val items = playbackQueue.build(scoped, detail.work.coverPath, detail.work.nsfw)
+            PlayerConnection.addToQueue(items, false)
+        }
+    }
+
+    private fun enqueue(track: AudioTrack, playNext: Boolean) {
+        val detail = _state.value.detail ?: return
+        viewModelScope.launch {
+            val item = playbackQueue.buildItem(track, detail.work.coverPath, detail.work.nsfw)
+            PlayerConnection.addToQueue(listOf(item), playNext)
+        }
+    }
+
     fun downloadAll() {
         val detail = _state.value.detail ?: return
         val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, _state.value.selectedVersion)

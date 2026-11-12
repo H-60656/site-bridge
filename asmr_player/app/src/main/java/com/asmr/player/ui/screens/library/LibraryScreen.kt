@@ -27,6 +27,11 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -47,10 +52,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import com.asmr.player.ui.theme.Ink
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asmr.player.data.local.DownloadEntity
 import com.asmr.player.data.local.FavoriteStatus
@@ -83,6 +90,16 @@ fun LibraryScreen(
     val cacheStatus by viewModel.cacheStatus.collectAsStateWithLifecycle()
     val downloadedBytes by viewModel.downloadedBytes.collectAsStateWithLifecycle()
     val tab by viewModel.tab.collectAsStateWithLifecycle()
+    val localImported by viewModel.localImported.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scanPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.scanLocal(context)
+    }
 
     AmbientBackground(modifier = modifier) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -229,7 +246,7 @@ fun LibraryScreen(
                         EmptyState(
                             icon = Icons.Rounded.Download,
                             title = "没有离线内容",
-                            hint = "在作品页点音轨右侧的下载按钮，即可离线听",
+                            hint = "在作品页点音轨右侧的下载按钮，即可离线听；已存在的本地音频可点「扫描本地」识别",
                         )
                     } else {
                         Row(
@@ -239,11 +256,19 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "共 ${downloadProjects.size} 个作品 · ${downloads.count { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING || it.state == DownloadState.PAUSED }} 个任务",
+                                text = "共 ${downloadProjects.size} 个作品 · ${downloads.count { it.state == DownloadState.QUEUED || it.state == DownloadState.RUNNING || it.state == DownloadState.PAUSED }} 个任务" +
+                                    if (localImported > 0) " · 新识别 $localImported 个" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 modifier = Modifier.weight(1f),
                             )
+                            TextButton(onClick = {
+                                if (ContextCompat.checkSelfPermission(context, scanPermission) == PackageManager.PERMISSION_GRANTED) {
+                                    viewModel.scanLocal(context)
+                                } else {
+                                    scanLauncher.launch(scanPermission)
+                                }
+                            }) { Text("扫描本地", color = Coral) }
                             TextButton(onClick = { showTasks = true }) { Text("任务管理", color = Coral) }
                         }
                         LazyColumn(contentPadding = PaddingValues(bottom = bottom)) {
@@ -256,7 +281,7 @@ fun LibraryScreen(
                                         viewModel.playProject(project)
                                         onOpenPlayer()
                                     },
-                                    onOpen = { onOpenWork(project.workId) },
+                                    onOpen = { if (project.workId > 0L) onOpenWork(project.workId) },
                                     onDelete = { viewModel.deleteProject(project) },
                                     onRepair = { viewModel.repairProject(project) },
                                 )

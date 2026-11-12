@@ -101,6 +101,9 @@ fun DetailScreen(
                 onSetFavorite = viewModel::setFavorite,
                 onPlayAll = viewModel::playAll,
                 onPlay = viewModel::play,
+                onQueueNext = viewModel::queueNext,
+                onQueueEnd = viewModel::queueEnd,
+                onQueueAll = viewModel::queueAll,
                 onDownload = viewModel::download,
                 onDownloadAll = viewModel::downloadAll,
                 onTagClick = onTagClick,
@@ -140,6 +143,9 @@ fun DetailContent(
     onSetFavorite: (Int?) -> Unit,
     onPlayAll: () -> Unit,
     onPlay: (AudioTrack) -> Unit,
+    onQueueNext: (AudioTrack) -> Unit,
+    onQueueEnd: (AudioTrack) -> Unit,
+    onQueueAll: () -> Unit,
     onDownload: (AudioTrack) -> Unit,
     onDownloadAll: () -> Unit,
     onTagClick: (String) -> Unit,
@@ -329,6 +335,9 @@ fun DetailContent(
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = onQueueAll) {
+                        Text("加入队列", color = Coral, style = MaterialTheme.typography.labelLarge)
+                    }
                     TextButton(onClick = onDownloadAll) {
                         Text("全部下载", color = Coral, style = MaterialTheme.typography.labelLarge)
                     }
@@ -391,6 +400,8 @@ fun DetailContent(
                 downloadState = downloadStates[track.hash],
                 onPlay = { onPlay(track) },
                 onDownload = { onDownload(track) },
+                onQueueNext = { onQueueNext(track) },
+                onQueueEnd = { onQueueEnd(track) },
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
         }

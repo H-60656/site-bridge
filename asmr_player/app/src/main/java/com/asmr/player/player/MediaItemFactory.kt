@@ -10,6 +10,7 @@ import com.asmr.player.data.remote.BaseUrl
 import com.asmr.player.data.remote.EchTunnel
 import com.asmr.player.data.remote.SourceMode
 import com.asmr.player.domain.AudioTrack
+import com.asmr.player.domain.orderedForPlayback
 import com.asmr.player.download.AudioSniffer
 import com.asmr.player.download.DownloadFiles
 import java.io.File
@@ -48,7 +49,7 @@ object MediaItemFactory {
             putLong(PlaybackExtras.KEY_WORK_ID, track.workId)
             putString(PlaybackExtras.KEY_COVER_PATH, coverPath)
             putString(PlaybackExtras.KEY_TRACK_HASH, track.hash)
-            putString(PlaybackExtras.KEY_SCRIPTS, track.scripts.joinToString("\n") { it.encode() })
+            putString(PlaybackExtras.KEY_SCRIPTS, track.scripts.orderedForPlayback().joinToString("\n") { it.encode() })
             putBoolean(PlaybackExtras.KEY_NSFW, nsfw)
         }
         val metadata = MediaMetadata.Builder()

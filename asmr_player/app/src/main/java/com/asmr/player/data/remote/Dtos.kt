@@ -49,6 +49,7 @@ data class WorkDto(
     val tags: List<TagDto> = emptyList(),
     val vas: List<VaDto> = emptyList(),
     val circle: CircleDto? = null,
+    @SerialName("has_subtitle") val hasSubtitle: Boolean = false,
     @SerialName("language_editions") val languageEditions: List<LanguageEditionDto> = emptyList(),
     @SerialName("cover_url") val coverUrl: String? = null,
     @SerialName("thumbnail_url") val thumbnailUrl: String? = null,

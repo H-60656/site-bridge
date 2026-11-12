@@ -24,6 +24,12 @@ interface AsmrApi {
         @Query("flat") flat: Boolean = true,
     ): TrackListDto
 
+    @GET("api/asmr/tracks/{id}")
+    suspend fun trackNodes(
+        @Path("id") id: Long,
+        @Query("flat") flat: Boolean = false,
+    ): List<TrackNodeDto>
+
     @GET("api/health")
     suspend fun health(): HealthDto
 }

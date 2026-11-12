@@ -14,14 +14,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,8 +49,11 @@ fun TrackRow(
     downloadState: Int?,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
+    onQueueNext: () -> Unit,
+    onQueueEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var queueMenu by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -102,6 +112,40 @@ fun TrackRow(
         )
         Spacer(Modifier.width(8.dp))
         DownloadBadge(state = downloadState, onDownload = onDownload)
+        Spacer(Modifier.width(6.dp))
+        Box {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x0FFFFFFF))
+                    .clickable { queueMenu = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    contentDescription = "添加到队列",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            DropdownMenu(expanded = queueMenu, onDismissRequest = { queueMenu = false }) {
+                DropdownMenuItem(
+                    text = { Text("下一首播放") },
+                    onClick = {
+                        queueMenu = false
+                        onQueueNext()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("加入队列末尾") },
+                    onClick = {
+                        queueMenu = false
+                        onQueueEnd()
+                    },
+                )
+            }
+        }
     }
 }
 

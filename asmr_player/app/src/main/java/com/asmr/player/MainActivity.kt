@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.asmr.player.download.DownloadRuntime
+import com.asmr.player.download.LocalImporter
 import com.asmr.player.player.PlayerConnection
 import kotlinx.coroutines.launch
 import com.asmr.player.ui.nav.AppRoot
@@ -34,7 +35,9 @@ class MainActivity : ComponentActivity() {
                 )
             }
             lifecycleScope.launch {
-                (application as AsmrApp).settings.setDownloadTree(uri.toString())
+                val app = application as AsmrApp
+                app.settings.setDownloadTree(uri.toString())
+                LocalImporter.scan(app, app.library)
                 DownloadRuntime.startService(applicationContext)
             }
         }

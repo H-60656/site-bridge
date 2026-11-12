@@ -196,6 +196,13 @@ class LibraryRepository(private val context: Context) {
     suspend fun findDownload(trackHash: String): DownloadEntity? = downloadsDao.find(trackHash)
 
     /** 批量查询，避免构建队列时对每条音轨各发一次查询。 */
+    suspend fun downloadsOf(workId: Long): List<DownloadEntity> = downloadsDao.byWork(workId)
+
+    suspend fun rekeyDownload(oldHash: String, newHash: String, title: String, workTitle: String) =
+        downloadsDao.rekey(oldHash, newHash, title, workTitle)
+
+    suspend fun deleteDownload(trackHash: String) = downloadsDao.delete(trackHash)
+
     suspend fun findDownloads(trackHashes: List<String>): Map<String, DownloadEntity> {
         if (trackHashes.isEmpty()) return emptyMap()
         // SQLite 单条语句参数上限 999，分片查询。
@@ -228,6 +235,9 @@ class LibraryRepository(private val context: Context) {
 
     suspend fun updateDownloadFileName(trackHash: String, name: String) =
         downloadsDao.updateFileName(trackHash, name)
+
+    suspend fun finishDownload(trackHash: String, location: String, name: String, bytes: Long) =
+        downloadsDao.finishDownload(trackHash, location, location.startsWith("content:"), name, bytes)
 
     suspend fun setDownloadState(trackHash: String, state: Int) =
         downloadsDao.updateState(trackHash, state)

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -86,6 +87,9 @@ interface DownloadDao {
     @Query("UPDATE downloads SET fileName = :name WHERE trackHash = :hash")
     suspend fun updateFileName(hash: String, name: String)
 
+    @Query("UPDATE downloads SET trackHash = :newHash, trackTitle = :title, workTitle = :workTitle WHERE trackHash = :oldHash")
+    suspend fun rekey(oldHash: String, newHash: String, title: String, workTitle: String)
+
     // 只清"失败/已取消"的占位记录。DONE 行是已下载列表的唯一数据源，删掉会让文件失去入口。
     @Query("DELETE FROM downloads WHERE state IN (3, 4)")
     suspend fun deleteFailedAndCancelled()
@@ -95,6 +99,13 @@ interface DownloadDao {
 
     @Query("UPDATE downloads SET state = :state, downloadedBytes = :bytes WHERE trackHash = :hash")
     suspend fun updateProgress(hash: String, state: Int, bytes: Long)
+
+    @Transaction
+    suspend fun finishDownload(hash: String, path: String, isUri: Boolean, name: String, bytes: Long) {
+        if (isUri) updateFileUri(hash, path) else updateFilePath(hash, path)
+        updateFileName(hash, name)
+        updateProgress(hash, DownloadState.DONE, bytes)
+    }
 
     @Query("UPDATE downloads SET state = :state, errorMessage = :message WHERE trackHash = :hash")
     suspend fun markFailed(hash: String, state: Int, message: String)

@@ -105,6 +105,11 @@ object WorkCache {
         language: String,
         coverPath: String,
         nsfw: Boolean,
+        durationSec: Double = 0.0,
+        dlCount: Int = 0,
+        rate: Double = 0.0,
+        releaseDate: String? = null,
+        hasSubtitle: Boolean = false,
     ) {
         if (workId <= 0L) return
         runCatching {
@@ -120,6 +125,20 @@ object WorkCache {
                 put("language", language.ifBlank { existing?.optString("language").orEmpty() })
                 put("coverPath", coverPath.ifBlank { existing?.optString("coverPath").orEmpty() })
                 put("nsfw", nsfw || existing?.optBoolean("nsfw") == true)
+                put(
+                    "durationSec",
+                    if (durationSec > 0.0) durationSec else existing?.optDouble("durationSec", 0.0) ?: 0.0,
+                )
+                put(
+                    "dlCount",
+                    if (dlCount > 0) dlCount else existing?.optInt("dlCount", 0) ?: 0,
+                )
+                put(
+                    "rate",
+                    if (rate > 0.0) rate else existing?.optDouble("rate", 0.0) ?: 0.0,
+                )
+                put("releaseDate", releaseDate ?: existing?.optString("releaseDate").orEmpty().ifBlank { null })
+                put("hasSubtitle", hasSubtitle || existing?.optBoolean("hasSubtitle") == true)
                 put("updatedAt", existing?.optLong("updatedAt") ?: System.currentTimeMillis())
             }
             val before = existing?.toString() == json.toString()

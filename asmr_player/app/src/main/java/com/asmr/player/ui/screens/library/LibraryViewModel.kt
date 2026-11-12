@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import android.content.Context
 import android.net.Uri
 import com.asmr.player.data.local.DownloadEntity
 import com.asmr.player.data.local.storedLocation
@@ -16,6 +17,7 @@ import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.download.CacheStatus
 import com.asmr.player.download.DownloadStorage
 import com.asmr.player.download.DownloadManager
+import com.asmr.player.download.LocalImporter
 import com.asmr.player.download.OfflineCacheSync
 import com.asmr.player.download.OfflineManifest
 import com.asmr.player.player.PlaybackExtras
@@ -54,6 +56,16 @@ class LibraryViewModel(
 
     val downloadedBytes: StateFlow<Long> = library.downloadedBytes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
+    private val _localImported = MutableStateFlow(0)
+    val localImported: StateFlow<Int> = _localImported.asStateFlow()
+
+    fun scanLocal(context: Context) {
+        viewModelScope.launch {
+            val count = runCatching { LocalImporter.scan(context.applicationContext, library) }.getOrDefault(0)
+            _localImported.value = count
+        }
+    }
 
     private val _tab = MutableStateFlow(0)
     val tab: StateFlow<Int> = _tab.asStateFlow()

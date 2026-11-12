@@ -7,6 +7,11 @@ import androidx.lifecycle.viewModelScope
 import com.asmr.player.AsmrApp
 import com.asmr.player.data.backup.BackupManager
 import com.asmr.player.data.prefs.SettingsStore
+import com.asmr.player.data.prefs.translationConfig
+import com.asmr.player.data.translate.OnlineTranslator
+import com.asmr.player.data.translate.TranslationConfig
+import com.asmr.player.data.translate.TranslationProvider
+import com.asmr.player.download.LocalImporter
 import com.asmr.player.data.remote.BaseUrl
 import com.asmr.player.data.remote.NetworkFactory
 import com.asmr.player.data.repo.LibraryRepository
@@ -43,6 +48,17 @@ data class SettingsUiState(
     val overlayClickThrough: Boolean = false,
     val wifiOnlyDownload: Boolean = false,
     val autoFavoriteStatus: Boolean = false,
+    val autoTranslateJapanese: Boolean = false,
+    val translationProvider: String = TranslationProvider.FREE.id,
+    val translationApiKey: String = "",
+    val translationAppId: String = "",
+    val translationBaseUrl: String = TranslationConfig.DEFAULT_BASE_URL,
+    val translationModel: String = TranslationConfig.DEFAULT_MODEL,
+    val translationProxyUrl: String = "",
+    val translationTesting: Boolean = false,
+    val translationMessage: String? = null,
+    val translationOk: Boolean? = null,
+    val translationCacheBytes: Long = 0L,
     val subtitleColor: Int = 0xFFF3EC,
     val strictTls: Boolean = false,
     val logExportHours: Int = 24,
@@ -59,6 +75,12 @@ class SettingsViewModel(
 
     /** 上一次从持久化同步到输入框的值，用来判断用户是否正在编辑。 */
     private var syncedBaseUrl: String = ""
+    private var syncedTranslationProvider: String? = null
+    private var syncedTranslationApiKey: String? = null
+    private var syncedTranslationAppId: String? = null
+    private var syncedTranslationBaseUrl: String? = null
+    private var syncedTranslationModel: String? = null
+    private var syncedTranslationProxyUrl: String? = null
 
     fun exportBackup(uri: Uri) {
         viewModelScope.launch {
@@ -121,6 +143,31 @@ class SettingsViewModel(
                         overlayClickThrough = value.overlayClickThrough,
                         wifiOnlyDownload = value.wifiOnlyDownload,
                         autoFavoriteStatus = value.autoFavoriteStatus,
+                        autoTranslateJapanese = value.autoTranslateJapanese,
+                        translationProvider = if (
+                            syncedTranslationProvider == null ||
+                            current.translationProvider == syncedTranslationProvider
+                        ) value.translationProvider else current.translationProvider,
+                        translationApiKey = if (
+                            syncedTranslationApiKey == null ||
+                            current.translationApiKey == syncedTranslationApiKey
+                        ) value.translationApiKey else current.translationApiKey,
+                        translationAppId = if (
+                            syncedTranslationAppId == null ||
+                            current.translationAppId == syncedTranslationAppId
+                        ) value.translationAppId else current.translationAppId,
+                        translationBaseUrl = if (
+                            syncedTranslationBaseUrl == null ||
+                            current.translationBaseUrl == syncedTranslationBaseUrl
+                        ) value.translationBaseUrl else current.translationBaseUrl,
+                        translationModel = if (
+                            syncedTranslationModel == null ||
+                            current.translationModel == syncedTranslationModel
+                        ) value.translationModel else current.translationModel,
+                        translationProxyUrl = if (
+                            syncedTranslationProxyUrl == null ||
+                            current.translationProxyUrl == syncedTranslationProxyUrl
+                        ) value.translationProxyUrl else current.translationProxyUrl,
                         subtitleColor = value.subtitleColor,
                         strictTls = value.strictTls,
                         logExportHours = value.logExportHours,
@@ -129,7 +176,45 @@ class SettingsViewModel(
                 }
                 // 只有在确实把持久化值写进输入框时才推进同步基准。
                 if (_state.value.draftBaseUrl == stored) syncedBaseUrl = stored
+                val synced = _state.value
+                if (synced.translationProvider == value.translationProvider) {
+                    syncedTranslationProvider = value.translationProvider
+                }
+                if (synced.translationApiKey == value.translationApiKey) {
+                    syncedTranslationApiKey = value.translationApiKey
+                }
+                if (synced.translationAppId == value.translationAppId) {
+                    syncedTranslationAppId = value.translationAppId
+                }
+                if (synced.translationBaseUrl == value.translationBaseUrl) {
+                    syncedTranslationBaseUrl = value.translationBaseUrl
+                }
+                if (synced.translationModel == value.translationModel) {
+                    syncedTranslationModel = value.translationModel
+                }
+                if (synced.translationProxyUrl == value.translationProxyUrl) {
+                    syncedTranslationProxyUrl = value.translationProxyUrl
+                }
             }
+        }
+        viewModelScope.launch { refreshTranslationCacheInternal() }
+    }
+
+    fun refreshTranslationCache() = viewModelScope.launch { refreshTranslationCacheInternal() }
+
+    private suspend fun refreshTranslationCacheInternal() {
+        val bytes = OnlineTranslator.cacheSizeBytes()
+        _state.update { it.copy(translationCacheBytes = bytes) }
+    }
+
+    fun clearTranslationCache() = viewModelScope.launch {
+        OnlineTranslator.clearCache()
+        _state.update {
+            it.copy(
+                translationCacheBytes = 0L,
+                translationMessage = "翻译缓存已清理",
+                translationOk = true,
+            )
         }
     }
 
@@ -254,7 +339,10 @@ class SettingsViewModel(
 
     fun setDownloadTree(uri: String) {
         _state.update { it.copy(downloadTree = uri) }
-        viewModelScope.launch { settings.setDownloadTree(uri) }
+        viewModelScope.launch {
+            settings.setDownloadTree(uri)
+            runCatching { LocalImporter.scan(AsmrApp.instance, AsmrApp.instance.library) }
+        }
     }
 
     fun setBlurNsfw(value: Boolean) {
@@ -280,6 +368,111 @@ class SettingsViewModel(
     fun setAutoFavoriteStatus(value: Boolean) = viewModelScope.launch {
         _state.update { it.copy(autoFavoriteStatus = value) }
         settings.setAutoFavoriteStatus(value)
+    }
+
+    fun setAutoTranslateJapanese(value: Boolean) = viewModelScope.launch {
+        _state.update { it.copy(autoTranslateJapanese = value, translationMessage = null, translationOk = null) }
+        settings.setAutoTranslateJapanese(value)
+    }
+
+    fun setTranslationProvider(value: String) = viewModelScope.launch {
+        val provider = TranslationProvider.fromId(value)
+        _state.update {
+            it.copy(
+                translationProvider = provider.id,
+                translationMessage = null,
+                translationOk = null,
+            )
+        }
+        settings.setTranslationProvider(provider.id)
+    }
+
+    fun setTranslationApiKey(value: String) {
+        _state.update {
+            it.copy(translationApiKey = value.trim(), translationMessage = null, translationOk = null)
+        }
+    }
+
+    fun setTranslationAppId(value: String) {
+        _state.update {
+            it.copy(translationAppId = value.trim(), translationMessage = null, translationOk = null)
+        }
+    }
+
+    fun setTranslationBaseUrl(value: String) {
+        _state.update {
+            it.copy(translationBaseUrl = value, translationMessage = null, translationOk = null)
+        }
+    }
+
+    fun setTranslationModel(value: String) {
+        _state.update {
+            it.copy(translationModel = value, translationMessage = null, translationOk = null)
+        }
+    }
+
+    fun setTranslationProxyUrl(value: String) {
+        _state.update {
+            it.copy(translationProxyUrl = value, translationMessage = null, translationOk = null)
+        }
+    }
+
+    fun saveTranslationConfig() = viewModelScope.launch {
+        persistTranslation()
+        _state.update {
+            it.copy(
+                translationMessage = "翻译配置已保存",
+                translationOk = true,
+            )
+        }
+    }
+
+    fun testTranslation() = viewModelScope.launch {
+        persistTranslation()
+        val config = settings.settings.first().translationConfig()
+        if (!config.ready) {
+            _state.update {
+                it.copy(
+                    translationTesting = false,
+                    translationOk = false,
+                    translationMessage = "配置不完整，请填写 API Key" +
+                        if (config.provider == TranslationProvider.BAIDU) " 与 AppID" else "",
+                )
+            }
+            return@launch
+        }
+        _state.update {
+            it.copy(translationTesting = true, translationMessage = null, translationOk = null)
+        }
+        runCatching { OnlineTranslator.test(config) }
+            .onSuccess { sample ->
+                _state.update {
+                    it.copy(
+                        translationTesting = false,
+                        translationOk = true,
+                        translationMessage = "连接成功 · 示例译文：$sample",
+                    )
+                }
+            }
+            .onFailure { throwable ->
+                _state.update {
+                    it.copy(
+                        translationTesting = false,
+                        translationOk = false,
+                        translationMessage = throwable.message ?: "翻译服务连接失败",
+                    )
+                }
+            }
+    }
+
+    private suspend fun persistTranslation() {
+        val value = _state.value
+        settings.setTranslationProvider(value.translationProvider)
+        settings.setTranslationApiKey(value.translationApiKey)
+        settings.setTranslationAppId(value.translationAppId)
+        settings.setTranslationBaseUrl(value.translationBaseUrl)
+        settings.setTranslationModel(value.translationModel)
+        settings.setTranslationProxyUrl(value.translationProxyUrl)
     }
 
     fun setSleepFade(value: Boolean) {

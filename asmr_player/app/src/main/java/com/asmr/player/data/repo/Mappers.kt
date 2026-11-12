@@ -8,6 +8,8 @@ import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.domain.WorkItem
 
+private val audioExtensions = setOf("wav", "mp3", "m4a", "flac", "ogg", "opus", "aac")
+
 fun WorkDto.toWorkItem(): WorkItem {
     val editionLabel = languageEditions
         .firstOrNull { it.lang == translationInfo?.lang }
@@ -27,6 +29,7 @@ fun WorkDto.toWorkItem(): WorkItem {
         coverPath = Upstream.coverUrl(id, "main"),
         thumbPath = Upstream.coverUrl(id, "240x240"),
         languageLabel = editionLabel,
+        hasSubtitle = hasSubtitle,
     )
 }
 
@@ -43,12 +46,21 @@ fun TrackDto.toAudioTrack(): AudioTrack = AudioTrack(
     versionGroup = folders.joinToString(" / "),
 )
 
-fun List<TrackNodeDto>.toAudioTracks(): List<AudioTrack> {
+fun List<TrackNodeDto>.toAudioTracks(hasSubtitle: Boolean = false): List<AudioTrack> {
     val scripts = mutableMapOf<String, MutableList<ScriptRef>>()
+    val folderScripts = mutableMapOf<String, MutableList<ScriptRef>>()
+    val allScripts = mutableListOf<ScriptRef>()
     val audios = mutableListOf<AudioTrack>()
 
-    fun scriptKey(title: String): String =
-        title.substringBeforeLast('.').substringBefore('：').substringBefore(':').trim()
+    fun scriptKey(title: String): String {
+        var key = title.substringBeforeLast('.').substringBefore('：').substringBefore(':').trim()
+        if (key.substringAfterLast('.', "").lowercase() in audioExtensions) {
+            key = key.substringBeforeLast('.').trim()
+        }
+        return key
+    }
+
+    fun folderKey(path: List<String>): String = path.joinToString("/")
 
     fun walk(nodes: List<TrackNodeDto>, folders: List<String>) {
         nodes.forEach { node ->
@@ -57,11 +69,16 @@ fun List<TrackNodeDto>.toAudioTracks(): List<AudioTrack> {
                 "text" -> {
                     val url = node.mediaStreamUrl.ifBlank { node.mediaDownloadUrl }
                     if (url.isNotBlank()) {
-                        scripts.getOrPut(scriptKey(node.title)) { mutableListOf() } += ScriptRef(
+                        val ref = ScriptRef(
                             url = url,
                             title = node.title,
                             folders = folders,
                         )
+                        scripts.getOrPut(scriptKey(node.title)) { mutableListOf() } += ref
+                        folderScripts.getOrPut(folderKey(folders) + "|" + scriptKey(node.title)) {
+                            mutableListOf()
+                        } += ref
+                        allScripts += ref
                     }
                 }
                 "audio" -> audios += AudioTrack(
@@ -81,5 +98,14 @@ fun List<TrackNodeDto>.toAudioTracks(): List<AudioTrack> {
         }
     }
     walk(this, emptyList())
-    return audios.map { track -> track.copy(scripts = scripts[scriptKey(track.title)].orEmpty()) }
+    return audios.map { track ->
+        val key = scriptKey(track.title)
+        val matched = (
+            folderScripts[folderKey(track.folders) + "|" + key].orEmpty() +
+                scripts[key].orEmpty()
+            ).distinctBy { it.url }.sortedBy { it.language.rank }
+        track.copy(scripts = matched.ifEmpty {
+            if (hasSubtitle && audios.size == 1) allScripts.sortedBy { it.language.rank } else emptyList()
+        })
+    }
 }

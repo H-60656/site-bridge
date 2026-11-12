@@ -13,6 +13,7 @@ data class WorkItem(
     val coverPath: String,
     val thumbPath: String,
     val languageLabel: String?,
+    val hasSubtitle: Boolean = false,
 )
 
 data class WorkPage(
@@ -25,8 +26,9 @@ data class ScriptRef(
     val url: String,
     val title: String,
     val folders: List<String>,
+    val language: ScriptLanguage = ScriptLanguageRules.infer(title, folders),
 ) {
-    fun encode(): String = url + "\u0001" + folders.joinToString("/") + "\u0001" + title
+    fun encode(): String = url + "\u0001" + folders.joinToString("/") + "\u0001" + title + "\u0001" + language.name
 
     companion object {
         fun decode(raw: String): List<ScriptRef> = raw.lines()
@@ -36,14 +38,22 @@ data class ScriptRef(
                 val url = parts.getOrNull(0).orEmpty()
                 if (url.isBlank()) return@mapNotNull null
                 val folderPath = parts.getOrNull(1).orEmpty()
+                val title = parts.getOrNull(2).orEmpty()
+                val language = parts.getOrNull(3)
+                    ?.let { runCatching { ScriptLanguage.valueOf(it) }.getOrNull() }
+                    ?: ScriptLanguageRules.infer(title, folderPath.split("/").filter { it.isNotBlank() })
                 ScriptRef(
                     url = url,
-                    title = parts.getOrNull(2).orEmpty(),
+                    title = title,
                     folders = folderPath.split("/").filter { it.isNotBlank() },
+                    language = language,
                 )
             }
     }
 }
+
+fun List<ScriptRef>.orderedForPlayback(): List<ScriptRef> =
+    sortedWith(compareBy({ it.language.rank }, { it.folders.joinToString("/") }, { it.title }))
 
 data class AudioTrack(
     val hash: String,

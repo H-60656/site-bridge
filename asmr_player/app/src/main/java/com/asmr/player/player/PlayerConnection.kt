@@ -308,6 +308,7 @@ object PlayerConnection {
         awaitController()?.pause()
     }
 
+
     suspend fun next() {
         awaitController()?.let { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
     }
@@ -330,6 +331,48 @@ object PlayerConnection {
 
     suspend fun seekToIndex(index: Int) {
         awaitController()?.let { it.seekToDefaultPosition(index) }
+    }
+
+    suspend fun addToQueue(items: List<MediaItem>, playNext: Boolean): Int {
+        if (items.isEmpty()) return -1
+        val mediaController = awaitController() ?: return -1
+        if (mediaController.mediaItemCount <= 0) {
+            mediaController.setMediaItems(items, 0, 0L)
+            mediaController.playWhenReady = false
+            mediaController.prepare()
+            return 0
+        }
+        val insert = if (playNext) {
+            (mediaController.currentMediaItemIndex + 1).coerceIn(0, mediaController.mediaItemCount)
+        } else {
+            mediaController.mediaItemCount
+        }
+        mediaController.addMediaItems(insert, items)
+        if (mediaController.playbackState == Player.STATE_IDLE) mediaController.prepare()
+        return insert
+    }
+
+    suspend fun removeQueueItem(index: Int) {
+        val mediaController = awaitController() ?: return
+        if (index !in 0 until mediaController.mediaItemCount) return
+        mediaController.removeMediaItem(index)
+    }
+
+    suspend fun moveQueueItem(from: Int, to: Int) {
+        val mediaController = awaitController() ?: return
+        if (from !in 0 until mediaController.mediaItemCount) return
+        if (to !in 0 until mediaController.mediaItemCount) return
+        mediaController.moveMediaItem(from, to)
+    }
+
+    suspend fun clearQueueExceptCurrent() {
+        val mediaController = awaitController() ?: return
+        while (mediaController.mediaItemCount > 1) {
+            val current = mediaController.currentMediaItemIndex
+            if (current < 0) return
+            val target = if (current == 0) 1 else 0
+            mediaController.removeMediaItem(target)
+        }
     }
 
     suspend fun setSpeed(speed: Float) {

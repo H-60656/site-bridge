@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +47,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +58,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import kotlin.math.roundToInt
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asmr.player.BuildConfig
+import com.asmr.player.data.translate.TranslationConfig
+import com.asmr.player.data.translate.TranslationProvider
 import com.asmr.player.ui.components.AmbientBackground
 import com.asmr.player.util.formatSize
 import com.asmr.player.ui.theme.Coral
@@ -77,6 +85,7 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bytes by viewModel.downloadedBytes.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    LaunchedEffect(Unit) { viewModel.refreshTranslationCache() }
     val overlayPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.setSystemLyrics(Settings.canDrawOverlays(context))
     }
@@ -318,7 +327,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 SwitchRow(
                     title = "悬浮歌词",
-                    subtitle = "播放时在控制区上方悬浮显示当前字幕，点按打开完整台本",
+                    subtitle = "播放时在控制区上方悬浮显示当前字幕，点按打开完整字幕",
                     checked = state.floatingLyrics,
                     onCheckedChange = viewModel::setFloatingLyrics,
                 )
@@ -339,6 +348,193 @@ fun SettingsScreen(
                             viewModel.setSystemLyrics(checked)
                         }
                     },
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SettingCard(title = "日语字幕在线翻译") {
+                SwitchRow(
+                    title = "启用日语字幕在线翻译",
+                    subtitle = "默认关闭，开启后按服务商配置 Key；识别为日文时整份字幕只翻译一次并缓存，失败保留日文原文",
+                    checked = state.autoTranslateJapanese,
+                    onCheckedChange = viewModel::setAutoTranslateJapanese,
+                )
+                Spacer(Modifier.height(14.dp))
+                val provider = TranslationProvider.fromId(state.translationProvider)
+                var providerMenu by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(
+                        onClick = { providerMenu = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("服务商：${provider.label}")
+                    }
+                    DropdownMenu(
+                        expanded = providerMenu,
+                        onDismissRequest = { providerMenu = false },
+                    ) {
+                        TranslationProvider.entries.forEach { item ->
+                            DropdownMenuItem(
+                                text = { Text(item.label) },
+                                onClick = {
+                                    providerMenu = false
+                                    viewModel.setTranslationProvider(item.id)
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                when (provider) {
+                    TranslationProvider.FREE,
+                    TranslationProvider.BING,
+                    TranslationProvider.SOGOU,
+                    TranslationProvider.YOUDAO,
+                    TranslationProvider.MYMEMORY -> Unit
+                    TranslationProvider.DEEPL -> {
+                        TranslationField(
+                            label = "DeepL API Key",
+                            value = state.translationApiKey,
+                            onValueChange = viewModel::setTranslationApiKey,
+                            placeholder = "以 :fx 结尾的是免费版 Key",
+                            password = true,
+                        )
+                    }
+                    TranslationProvider.BAIDU -> {
+                        TranslationField(
+                            label = "百度翻译 AppID",
+                            value = state.translationAppId,
+                            onValueChange = viewModel::setTranslationAppId,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TranslationField(
+                            label = "百度翻译密钥",
+                            value = state.translationApiKey,
+                            onValueChange = viewModel::setTranslationApiKey,
+                            password = true,
+                        )
+                    }
+                    TranslationProvider.GOOGLE -> {
+                        TranslationField(
+                            label = "Google Cloud API Key",
+                            value = state.translationApiKey,
+                            onValueChange = viewModel::setTranslationApiKey,
+                            password = true,
+                        )
+                    }
+                    TranslationProvider.OPENAI -> {
+                        TranslationField(
+                            label = "Base URL",
+                            value = state.translationBaseUrl,
+                            onValueChange = viewModel::setTranslationBaseUrl,
+                            placeholder = TranslationConfig.DEFAULT_BASE_URL,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TranslationField(
+                            label = "模型",
+                            value = state.translationModel,
+                            onValueChange = viewModel::setTranslationModel,
+                            placeholder = TranslationConfig.DEFAULT_MODEL,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TranslationField(
+                            label = "API Key",
+                            value = state.translationApiKey,
+                            onValueChange = viewModel::setTranslationApiKey,
+                            password = true,
+                        )
+                    }
+                }
+                if (!provider.free) {
+                    Spacer(Modifier.height(8.dp))
+                    TranslationField(
+                        label = "反代地址（可选）",
+                        value = state.translationProxyUrl,
+                        onValueChange = viewModel::setTranslationProxyUrl,
+                        placeholder = "https://your-proxy.example.com",
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = when (provider) {
+                        TranslationProvider.FREE -> "无需 Key、无需登录；优先 Bing，失败切搜狗，再切有道、MyMemory。"
+                        TranslationProvider.BING -> "无需 Key、无需登录；Bing 网页翻译接口，自动获取短期令牌，令牌失效会刷新。"
+                        TranslationProvider.SOGOU -> "无需 Key、无需登录；搜狗网页翻译接口，先取会话 Cookie，再按句提交。"
+                        TranslationProvider.YOUDAO -> "无需 Key、无需登录；有道翻译演示接口，适合日译中，频率过高会限流。"
+                        TranslationProvider.MYMEMORY -> "无需 Key、无需登录；MyMemory 公共翻译接口，匿名额度有限，超限会提示。"
+                        TranslationProvider.DEEPL -> "免费版每月约 50 万字符，Key 以 :fx 结尾会自动走 api-free.deepl.com。"
+                        TranslationProvider.BAIDU -> "在百度翻译开放平台申请通用文本翻译的 AppID 与密钥，按字符计费。"
+                        TranslationProvider.GOOGLE -> "Google Cloud Translation v2，需要能访问 googleapis.com 的网络环境。"
+                        TranslationProvider.OPENAI -> "任何兼容 /v1/chat/completions 的服务均可，模型名按服务商填写。"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (provider.free) {
+                        "日文字幕会按句拆分后逐句翻译，最多 2 路并行，请求间隔约 600ms；免费接口不需要 Key 或登录，失败会自动重试。"
+                    } else {
+                        "反代地址留空走官方接口；填写后按服务商标准路径拼接。日文字幕会按句拆分后分批翻译（每批最多 4 句），最多 2 路并行，请求间隔约 600ms。"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = viewModel::saveTranslationConfig,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Coral,
+                            contentColor = Color(0xFF3A1106),
+                        ),
+                    ) { Text("保存配置") }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        onClick = viewModel::testTranslation,
+                        enabled = !state.translationTesting,
+                    ) {
+                        if (state.translationTesting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.5.dp,
+                                color = Coral,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("测试翻译", color = Coral)
+                    }
+                }
+                state.translationMessage?.let { message ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = when (state.translationOk) {
+                            true -> Coral
+                            false -> MaterialTheme.colorScheme.error
+                            null -> TextSecondary
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "翻译结果缓存 ${formatSize(state.translationCacheBytes)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = viewModel::clearTranslationCache) {
+                        Text("清理缓存", color = Coral)
+                    }
+                }
+                Text(
+                    text = "缓存自动保留 7 天，过期或超过 40 份后自动清理；Key 只保存在本机，导出备份时不会写入。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
                 )
             }
 
@@ -619,6 +815,37 @@ private fun ServerField(
         shape = RoundedCornerShape(14.dp),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onImeAction() }),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Coral,
+            unfocusedBorderColor = InkLine,
+            focusedContainerColor = Color(0x0FFFFFFF),
+            unfocusedContainerColor = Color(0x0FFFFFFF),
+            cursorColor = Coral,
+        ),
+    )
+}
+
+@Composable
+private fun TranslationField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String = "",
+    password: Boolean = false,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        placeholder = { if (placeholder.isNotBlank()) Text(placeholder, color = TextSecondary) },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+            imeAction = ImeAction.Done,
+        ),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = Coral,
             unfocusedBorderColor = InkLine,

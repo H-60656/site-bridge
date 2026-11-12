@@ -14,11 +14,14 @@ import com.asmr.player.data.remote.SourceRouter
 import com.asmr.player.data.remote.SeedProvider
 import com.asmr.player.data.remote.Upstream
 import com.asmr.player.data.repo.AsmrRepository
+import com.asmr.player.data.translate.OnlineTranslator
 import com.asmr.player.data.local.CacheJanitor
 import com.asmr.player.data.local.FileSweeper
 import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.download.DownloadManager
+import com.asmr.player.download.LocalImporter
 import com.asmr.player.download.OfflineCacheSync
+import com.asmr.player.ui.screens.player.ChineseScript
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,8 +52,13 @@ class AsmrApp : Application(), ImageLoaderFactory {
         library = LibraryRepository(this)
         downloads = DownloadManager(this, library)
         EchTunnel.start()
+        appScope.launch { ChineseScript.preload() }
         // 两个清理任务互不依赖：串行会让启动时白等一次全量文件校验。
-        appScope.launch { FileSweeper.run(this@AsmrApp, library) }
+        appScope.launch {
+            runCatching { LocalImporter.scan(this@AsmrApp, library) }
+                .onFailure { AppLog.w("LOCAL", "启动扫描本地作品失败", it) }
+            FileSweeper.run(this@AsmrApp, library)
+        }
         appScope.launch {
             runCatching { AppLog.cleanup(settings.settings.first().logRetentionDays) }
         }
@@ -60,6 +68,7 @@ class AsmrApp : Application(), ImageLoaderFactory {
                 .onFailure { AppLog.w("COVER", "库封面补写失败", it) }
         }
         appScope.launch { CacheJanitor.cleanup(this@AsmrApp, library) }
+        appScope.launch { runCatching { OnlineTranslator.pruneCache() } }
         appScope.launch { runCatching { library.repairHistoryTitles() } }
         appScope.launch {
             delay(1_500L)
@@ -86,7 +95,14 @@ class AsmrApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient(Upstream.media)
+        .okHttpClient(
+            Upstream.media.newBuilder()
+                .dispatcher(okhttp3.Dispatcher().apply {
+                    maxRequests = 2
+                    maxRequestsPerHost = 2
+                })
+                .build(),
+        )
         .crossfade(220)
         .respectCacheHeaders(false)
         .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.15).build() }
