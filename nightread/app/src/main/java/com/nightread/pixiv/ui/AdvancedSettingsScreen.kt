@@ -72,6 +72,7 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
     var echEnabled by remember { mutableStateOf(Container.settings.echEnabled) }
     var compatTls by remember { mutableStateOf(Container.settings.compatTls) }
     var dohEnabled by remember { mutableStateOf(Container.settings.dohEnabled) }
+    var autoStartBridge by remember { mutableStateOf(Container.settings.autoStartBridge) }
     var longPressEnabled by remember { mutableStateOf(Container.settings.longPressEnabled) }
     var longPressBookmark by remember { mutableStateOf(Container.settings.longPressBookmark) }
     var longPressShelf by remember { mutableStateOf(Container.settings.longPressShelf) }
@@ -128,13 +129,14 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
     }
 
     // 首次进入与 ON_RESUME 会前后脚各触发一次，不加这道 1 秒内去重就等于跑两遍同样的
-    // 四次目录遍历 + 一次 SAF 统计。
-    var lastRefreshAt by remember { mutableStateOf(0L) }
+    // 四次目录遍历 + 一次 SAF 统计。用 AtomicLong 而不是 State：它不该触发重组。
+    val lastRefreshAt = remember { java.util.concurrent.atomic.AtomicLong(0L) }
 
     fun refreshSizes(force: Boolean = false) {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (!force && now - lastRefreshAt < 1000L) return
-        lastRefreshAt = now
+        val stamp = lastRefreshAt.get()
+        if (!force && now - stamp < 1000L) return
+        lastRefreshAt.set(now)
         cacheCount = Container.downloads.done().size
         scope.launch {
             // 四个 sizeBytes() 都是 listFiles().sumOf { it.length() } 的递归遍历，
@@ -209,6 +211,16 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
             SwitchRow("DoH 解析", "用加密 DNS 拿真实 IP，避免污染", dohEnabled) {
                 dohEnabled = it
                 Container.settings.dohEnabled = it
+            }
+            // AppSettings.autoStartBridge 一直有默认值 true，MainActivity 也读它，
+            // 但设置页里从来没有这个开关 —— 关掉它就再也开不回来。
+            SwitchRow(
+                "启动时自动开启接口服务",
+                "关闭后本机接口（127.0.0.1 上的 /api/*）只在关于页手动启动",
+                autoStartBridge,
+            ) {
+                autoStartBridge = it
+                Container.settings.autoStartBridge = it
             }
 
             OutlinedTextField(
@@ -315,7 +327,8 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(
-                "临时缓存 ${"%.1f".format(tempSize / 1024f / 1024f)} MB（封面、接口响应，超过 1 天自动清理）",
+                "临时缓存 ${"%.1f".format(tempSize / 1024f / 1024f)} MB" +
+                    "（其中接口响应 ${"%.1f".format(apiSize / 1024f / 1024f)} MB，超过 1 天自动清理）",
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(

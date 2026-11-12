@@ -150,7 +150,7 @@ fun LoginScreen(nav: NavHostController) {
                         },
                         modifier = Modifier.fillMaxSize(),
                         update = { },
-                        // 没有 onRelease：离开登录页时这个 WebView（连同 JS 引擎和
+                        // 原来没有 onRelease：离开登录页时这个 WebView（连同 JS 引擎和
                         // Pixiv 会话、以及持有的 Activity context）会一直泄漏。
                         onRelease = { view ->
                             runCatching {

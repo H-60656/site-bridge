@@ -154,11 +154,15 @@ fun ReaderScreen(
     // 直接拿列表下标写进 history 会把第 7 章记成第 2 章。
     var absoluteIndexes by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
 
-    fun absoluteMapFor(list: List<Novel>, listIsAbsolute: Boolean): Map<Long, Int> {
+    suspend fun absoluteMapFor(list: List<Novel>, listIsAbsolute: Boolean): Map<Long, Int> {
         if (listIsAbsolute) return list.mapIndexed { i, novel -> novel.id to i }.toMap()
-        val known = HashMap<Long, Int>()
-        Container.downloads.done().forEach { known[it.novelId] = it.chapterIndex }
-        Container.history.recent(200).forEach { known.putIfAbsent(it.novelId, it.chapterIndex) }
+        // 两次 SQLite 查询（下载记录 + 最近 200 条历史）不能留在 Main.immediate 上。
+        val known = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val map = HashMap<Long, Int>()
+            Container.downloads.done().forEach { map[it.novelId] = it.chapterIndex }
+            Container.history.recent(200).forEach { map.putIfAbsent(it.novelId, it.chapterIndex) }
+            map
+        }
         return list.mapIndexed { i, novel -> novel.id to (known[novel.id] ?: i) }.toMap()
     }
 

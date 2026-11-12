@@ -74,7 +74,7 @@
 | 死分支 | `net/Doh.kt` | 兜底 ECH 配置在判 `options.isEmpty()` **之前**就加进去了，于是「只有兜底配置」这个状态永远不可达，ERROR_CODE 3 的重试路径白跑一轮 |
 | 假的刷新 | `net/Doh.kt` + `core/Container.kt` | `refreshImageIp()` 调 `doh.resolve()`，而后者开头命中静态 IP 池就直接返回 → 这个「动态刷新」永远拿不到新 IP。给 `resolve` 加 `force` 参数跳过短路，并把泄漏的 `CoroutineScope` 换成 `appScope` |
 | 端口写坏只能清数据 | `core/AppSettings.kt` | `bridgePort` 无范围校验，写进 0 / >65535 之后 `NanoHTTPD.start()` 抛异常只记日志，用户在 UI 里改不回来。setter 加 `coerceIn(1024, 65535)` |
-| 死设置 | `MainActivity.kt` | `autoStartBridge` 定义了却没人读，启动服务是无条件的。改成读这个开关 |
+| 死设置 | `MainActivity.kt` + `ui/AdvancedSettingsScreen.kt` | `autoStartBridge` 定义了却没人读，启动服务是无条件的。改成读这个开关，并在高级设置里补上对应的开关（否则关掉之后再也没入口打开） |
 | 过期 token 复用 | `net/OAuth.kt` | 刷新时网络异常直接 `return settings.accessToken`（同一枚已过期的），重试必然再 401；手动贴 token 的退化路径把坏的 refresh_token 留在 prefs 里，`loggedIn` 从此为真。网络异常返回 null，退化前先清 refreshToken；顺手删掉没被调用的 `tokenError()` |
 | 旧根证书永不更新 | `net/EchNative.kt` | `copyAsset` 只在文件不存在或长度为 0 时拷贝，APK 升级换了 `assets/cacert.pem` 也不会覆盖。改成按「版本号/资产长度」写 marker 文件判断 |
 | 400 MB 上限永不生效 | `data/ImageStore.kt` | `trim()` 里先判总数再判时限，删到 7 天以内的就不动了，实际上限是无界。改成两轮：先删 7 天以上的，仍超限再删更新的 |
@@ -86,7 +86,7 @@
 | 阅读进度写反 | `ui/ReaderScreen.kt` | 恢复进度的 job 用屏幕级 `scope.launch`，换章不取消 → 新章被滚到旧比例并把 `positionReady` 提前置真，`persist()` 随后把 ratio≈0 写回去覆盖已存进度；离线只缓存了部分章节时把子集当整系列存（`chapter_index=1/3` 而不是 `6/20`）。改成可取消的 `restoreJob` + 绝对章节号映射 |
 | 列表崩溃 | `ui/ReaderScreen.kt` | `items(blocks.size) { blocks[it] }` 对整批替换的列表用不稳定索引，换章时 `IndexOutOfBoundsException`。改 `itemsIndexed(blocks)` |
 | 设置开关像是死的 | `ui/ReaderScreen.kt` + `ui/SettingsScreen.kt` | 阅读设置面板直接读写 SharedPreferences 而非 Compose state，点开关只落盘不重组；主题切换只靠 `(context as? Activity)?.recreate()`，context 是 `ContextThemeWrapper` 时 cast 失败、设置存了界面不变。改成 state + 落盘、沿 `ContextWrapper.baseContext` 找 Activity，找不到就提示「重启后生效」 |
-| 主线程 IO | `ui/DiscoverScreen.kt` / `ui/DownloadsScreen.kt` / `ui/AdvancedSettingsScreen.kt` / `ui/DetailScreen.kt` / `ui/ShelfScreen.kt` | 逐行 `rawQuery` 查阅读进度、组合期递归遍历四棵缓存树、主线程读整本 epub 再落盘。全部挪进 `withContext(Dispatchers.IO)` 或一次算成 `Map` |
+| 主线程 IO | `ui/DiscoverScreen.kt` / `ui/DownloadsScreen.kt` / `ui/AdvancedSettingsScreen.kt` / `ui/DetailScreen.kt` / `ui/ShelfScreen.kt` / `ui/ReaderScreen.kt` | 逐行 `rawQuery` 查阅读进度、组合期递归遍历四棵缓存树、主线程读整本 epub 再落盘、换章时两次 SQLite 查询（`absoluteMapFor`）全在 `Main.immediate` 上。全部挪进 `withContext(Dispatchers.IO)` 或一次算成 `Map`；尺寸统计的触发器从「`LaunchedEffect(Unit)` + `ON_RESUME` 双份」改成 1 秒去重 |
 | 泄漏 | `ui/LoginScreen.kt` | `AndroidView` 里的 WebView 从不 `destroy()`，离开登录页就泄漏一个带 Activity context 与 pixiv 会话的实例。补 `onRelease` |
 | 无防抖 | `ui/SearchScreen.kt` | 每次按键起一个补全协程且不取消，慢响应覆盖新结果。改成先 cancel + `delay(250)` |
 | 重复渲染 | `ui/DetailScreen.kt` | 同一份章节目录渲染两次（第二份在 `verticalScroll` 里急切组合，200 章 = 400 行）。删掉第二份 |
@@ -102,6 +102,7 @@
 | MITM 面 | `res/xml/network_security_config.xml` | `<certificates src="user" />` 让任何装过 CA 的设备能 MITM 到 token。只留 `system` |
 | FileProvider 过宽 | `res/xml/file_paths.xml` | 三个 `path="."` 把 files / cache / external-files 三个私有目录根都授权出去。收窄到 `NightRead/` 与 `logs/` |
 | CORS 与鉴权 | `bridge/BridgeServer.kt` | 所有响应无条件 `Access-Control-Allow-Origin: *`，`/api/config` 的写接口能改 netMode / 代理 / ECH 且无鉴权 —— 同机任意网页都能驱动。改成同源校验 + 只对同源回 CORS 头 |
+| 死代码 | `data/Stores.kt` / `net/Pools.kt` / `net/OAuth.kt` / `bridge/BridgeServer.kt` | `progressOf()` 被 `progressMap()` 取代后已无调用方、`Pools.ips()` 与 `known()` 完全同体、`tokenError()` 从未被调用、`gate(permits, block)` 的 `permits` 参数被忽略（永远用固定的那张信号量）。四处都删掉或收掉参数 |
 
 还有几条「知道但故意没改」的：`PixivCrypto` 里硬编码的 CLIENT_ID / SECRET / HASH_SALT
 （这类第三方 API 客户端只能如此）、NanoHTTPD 线程上用 `runBlocking`（每请求一线程，可接受）、

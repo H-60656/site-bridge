@@ -60,9 +60,8 @@ object Container {
     lateinit var meta: NovelMetaStore
         private set
 
-    val appScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
-    )
+    /** 全应用共用的后台作用域：`SupervisorJob` 保证一路失败不影响其它，永不取消。 */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var authorWorks: com.nightread.pixiv.data.AuthorWorksStore
         private set

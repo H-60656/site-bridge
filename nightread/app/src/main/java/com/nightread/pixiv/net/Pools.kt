@@ -48,7 +48,4 @@ object Pools {
         host.equals(IMAGE_HOST, true) -> imageDynamic()
         else -> emptyList()
     }
-
-    /** 与 [known] 同义，保留这个名字给旧的调用点。 */
-    fun ips(host: String): List<String> = known(host)
 }

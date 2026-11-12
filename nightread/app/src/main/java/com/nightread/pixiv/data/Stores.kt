@@ -69,15 +69,10 @@ class HistoryStore(private val db: Db) {
         return result
     }
 
-    fun progressOf(novelId: Long): Float {
-        db.readableDatabase.rawQuery("SELECT progress FROM history WHERE novel_id=$novelId", null).use { cursor ->
-            return if (cursor.moveToFirst()) cursor.getFloat(0) else 0f
-        }
-    }
-
     /**
-     * 一次取回所有非零进度：列表页原来在 item 组合里对每一行调用 progressOf()，
-     * 每个 item 都是一次单独 rawQuery，滚动时主线程被 SQLite 拖住。
+     * 一次取回所有非零进度。原来列表页在 item 组合里对每一行调用一个「按 id 查一条」的
+     * `progressOf()`，每个 item 都是一次单独 rawQuery，滚动时主线程被 SQLite 拖住 ——
+     * 那个单行版本已删掉，别再按 id 逐条查。
      */
     fun progressMap(): Map<Long, Float> {
         val result = HashMap<Long, Float>()
