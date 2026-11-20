@@ -10,8 +10,11 @@ import com.nightread.pixiv.net.SeriesPage
 import com.nightread.pixiv.net.UserInfo
 import com.nightread.pixiv.novel.NovelText
 import com.nightread.pixiv.novel.NovelTextParser
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.net.URLEncoder
+
+data class BookmarkSyncResult(val novels: List<Novel>, val complete: Boolean)
 
 class NovelRepository(
     private val api: PixivApi,
@@ -181,7 +184,7 @@ class NovelRepository(
             caption = detail?.optString("caption") ?: "",
             coverUrl = NovelJson.cover(detail ?: JSONObject()) .ifEmpty { sorted.firstOrNull()?.coverUrl ?: "" },
             novels = sorted,
-            nextUrl = data.optString("next_url"),
+            nextUrl = data.optString("next_url").takeUnless { it.isBlank() || it == "null" }.orEmpty(),
         )
     }
 
@@ -236,25 +239,58 @@ class NovelRepository(
         return result
     }
 
-    suspend fun fetchBookmarks(userId: Long, max: Int = 300): List<Novel> {
-        if (userId <= 0L) return emptyList()
-        val result = mutableListOf<Novel>()
-        var offset = 0
-        while (offset < max) {
-            val json = api.json(
-                "/v1/user/bookmarks/novel?user_id=$userId&restrict=public&offset=$offset&filter=for_android",
-            )
-            val array = json.optJSONArray("novels") ?: break
-            if (array.length() == 0) break
-            result.addAll(NovelJson.list(array).filter { it.id > 0L })
-            offset += array.length()
+    suspend fun fetchBookmarks(userId: Long, max: Int = 300): BookmarkSyncResult {
+        if (userId <= 0L) return BookmarkSyncResult(emptyList(), true)
+        val result = LinkedHashMap<Long, Novel>()
+        var complete = true
+        for (restrict in listOf("public", "private")) {
+            var offset = 0
+            var fetched = 0
+            while (fetched < max && offset < max) {
+                var json: JSONObject? = null
+                var lastError: Throwable? = null
+                for (attempt in 1..3) {
+                    val loaded = runCatching {
+                        api.json(
+                            "/v1/user/bookmarks/novel?user_id=$userId&restrict=$restrict&offset=$offset&filter=for_android",
+                        )
+                    }
+                    json = loaded.getOrNull()
+                    if (json != null) break
+                    lastError = loaded.exceptionOrNull()
+                    if (attempt < 3) delay(1200L * attempt)
+                }
+                val page = json
+                if (page == null) {
+                    complete = false
+                    Logx.w("Bookmark", "同步收藏 $restrict offset=$offset 连续 3 次失败，保留已取到的 ${result.size} 本：${lastError?.message}")
+                    break
+                }
+                val array = page.optJSONArray("novels") ?: break
+                if (array.length() == 0) break
+                NovelJson.list(array).filter { it.id > 0L }.forEach { result.putIfAbsent(it.id, it) }
+                offset += array.length()
+                fetched += array.length()
+                Logx.i("Bookmark", "同步收藏 $restrict offset=$offset 累计=${result.size}")
+            }
+            if (fetched >= max) complete = false
         }
-        Logx.i("Bookmark", "同步上游收藏完成，${result.size} 本")
-        return result.distinctBy { it.id }
+        Logx.i("Bookmark", "同步上游收藏完成，${result.size} 本，完整=$complete")
+        return BookmarkSyncResult(result.values.toList(), complete)
     }
 
     suspend fun bookmarkAdd(novelId: Long, restrict: String = "public") {
         api.json("/v2/novel/bookmark/add", method = "POST", form = mapOf("novel_id" to novelId.toString(), "restrict" to restrict))
+    }
+
+    suspend fun flushPendingBookmarkDeletes() {
+        val pending = com.nightread.pixiv.core.Container.settings.pendingBookmarkDeletes
+        if (pending.isEmpty()) return
+        pending.forEach { raw ->
+            val id = raw.toLongOrNull() ?: return@forEach
+            runCatching { bookmarkDelete(id) }
+                .onSuccess { com.nightread.pixiv.core.Container.settings.removePendingBookmarkDelete(id) }
+        }
     }
 
     suspend fun bookmarkDelete(novelId: Long) {

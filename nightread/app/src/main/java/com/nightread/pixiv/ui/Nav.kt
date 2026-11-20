@@ -86,6 +86,19 @@ fun NightReadApp(navController: NavHostController = rememberNavController()) {
                         android.net.Uri.decode(entry.arguments?.getString("name") ?: ""),
                     )
                 }
+                composable(
+                    "series/{seriesId}?title={title}",
+                    arguments = listOf(
+                        navArgument("seriesId") { type = NavType.LongType },
+                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    ),
+                ) { entry ->
+                    SeriesScreen(
+                        navController,
+                        entry.arguments?.getLong("seriesId") ?: 0L,
+                        android.net.Uri.decode(entry.arguments?.getString("title") ?: ""),
+                    )
+                }
                 composable("detail/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                     val id = entry.arguments?.getLong("id") ?: 0L
                     DetailScreen(navController, id)

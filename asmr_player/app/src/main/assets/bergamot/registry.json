@@ -1,0 +1,13 @@
+{
+  "jaen": {
+    "model": { "name": "https://appassets.local/models/model.jaen.intgemm.alphas.bin" },
+    "lex": { "name": "https://appassets.local/models/lex.50.50.jaen.s2t.bin" },
+    "vocab": { "name": "https://appassets.local/models/vocab.jaen.spm" }
+  },
+  "enzh": {
+    "model": { "name": "https://appassets.local/models/model.enzh.intgemm.alphas.bin" },
+    "lex": { "name": "https://appassets.local/models/lex.50.50.enzh.s2t.bin" },
+    "srcvocab": { "name": "https://appassets.local/models/srcvocab.enzh.spm" },
+    "trgvocab": { "name": "https://appassets.local/models/trgvocab.enzh.spm" }
+  }
+}

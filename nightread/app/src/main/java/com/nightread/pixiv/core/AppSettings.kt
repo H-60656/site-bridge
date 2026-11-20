@@ -65,6 +65,18 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("confirm_delete", true)
         set(value) = prefs.edit().putBoolean("confirm_delete", value).apply()
 
+    var logExportHours: Int
+        get() = prefs.getInt("log_export_hours", 72).coerceIn(1, 168)
+        set(value) = prefs.edit().putInt("log_export_hours", value.coerceIn(1, 168)).apply()
+
+    var logRetentionDays: Int
+        get() = prefs.getInt("log_retention_days", 14).coerceIn(1, 90)
+        set(value) = prefs.edit().putInt("log_retention_days", value.coerceIn(1, 90)).apply()
+
+    var shelfOnRead: Boolean
+        get() = prefs.getBoolean("shelf_on_read", true)
+        set(value) = prefs.edit().putBoolean("shelf_on_read", value).apply()
+
     var smoothTurn: Boolean
         get() = prefs.getBoolean("smooth_turn", false)
         set(value) = prefs.edit().putBoolean("smooth_turn", value).apply()
@@ -106,6 +118,15 @@ class AppSettings(context: Context) {
         // 端口写坏（0 / >65535）会让 NanoHTTPD.start() 抛异常，而 BridgeService 只记日志，
         // 用户再也起不来服务、只能清数据；这里直接夹住。
         set(value) = prefs.edit().putInt("bridge_port", value.coerceIn(1024, 65535)).apply()
+
+    val bridgeToken: String
+        get() {
+            val current = prefs.getString("bridge_token", "").orEmpty()
+            if (current.isNotEmpty()) return current
+            val fresh = java.util.UUID.randomUUID().toString().replace("-", "")
+            prefs.edit().putString("bridge_token", fresh).apply()
+            return fresh
+        }
 
     var echEnabled: Boolean
         get() = prefs.getBoolean("ech_enabled", true)
@@ -150,6 +171,17 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit()
             .putString("search_history", value.distinct().take(10).joinToString("\u0001"))
             .apply()
+
+    val pendingBookmarkDeletes: Set<String>
+        get() = prefs.getStringSet("pending_bookmark_deletes", emptySet()) ?: emptySet()
+
+    fun addPendingBookmarkDelete(id: Long) {
+        prefs.edit().putStringSet("pending_bookmark_deletes", pendingBookmarkDeletes + id.toString()).apply()
+    }
+
+    fun removePendingBookmarkDelete(id: Long) {
+        prefs.edit().putStringSet("pending_bookmark_deletes", pendingBookmarkDeletes - id.toString()).apply()
+    }
 
     val loggedIn: Boolean
         get() = refreshToken.isNotEmpty() || accessToken.isNotEmpty()

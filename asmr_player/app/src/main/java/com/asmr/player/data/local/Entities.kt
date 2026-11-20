@@ -67,6 +67,15 @@ data class DownloadEntity(
     val errorMessage: String = "",
 )
 
+@Entity(tableName = "meta_translations", primaryKeys = ["kind", "source"])
+data class MetaTranslationEntity(
+    val kind: String,
+    val source: String,
+    val translated: String,
+    val provider: String,
+    val updatedAt: Long,
+)
+
 fun DownloadEntity.storedLocation(): String = localUri.ifBlank { localPath }
 
 object DownloadState {

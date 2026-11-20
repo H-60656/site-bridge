@@ -39,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -68,6 +69,9 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
     val context = LocalContext.current
     var netMode by remember { mutableStateOf(Container.settings.netMode) }
     var confirmDelete by remember { mutableStateOf(Container.settings.confirmDelete) }
+    var shelfOnRead by remember { mutableStateOf(Container.settings.shelfOnRead) }
+    var logExportHours by remember { mutableIntStateOf(Container.settings.logExportHours) }
+    var logRetentionDays by remember { mutableIntStateOf(Container.settings.logRetentionDays) }
     var proxy by remember { mutableStateOf(Container.settings.proxyUrl) }
     var echEnabled by remember { mutableStateOf(Container.settings.echEnabled) }
     var compatTls by remember { mutableStateOf(Container.settings.compatTls) }
@@ -337,9 +341,13 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            SwitchRow("删除缓存前确认", "关闭后删除章节、系列与清空操作立即执行", confirmDelete) { value ->
+            SwitchRow("删除记录前确认", "关闭后删除下载记录与清空记录立即执行", confirmDelete) { value ->
                 confirmDelete = value
                 Container.settings.confirmDelete = value
+            }
+            SwitchRow("阅读即入书架", "阅读时补缓存自动加入书架；关闭后只缓存不写书架", shelfOnRead) { value ->
+                shelfOnRead = value
+                Container.settings.shelfOnRead = value
             }
             Spacer(Modifier.height(4.dp))
             Text(
@@ -436,13 +444,32 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
+            ChoiceRow(
+                "导出日志范围",
+                listOf("最近 24 小时", "最近 72 小时", "最近 168 小时"),
+                listOf(24, 72, 168).indexOf(logExportHours).coerceAtLeast(0),
+            ) { index ->
+                logExportHours = listOf(24, 72, 168)[index]
+                Container.settings.logExportHours = logExportHours
+            }
+            ChoiceRow(
+                "日志保留时长",
+                listOf("7 天", "14 天", "30 天", "90 天"),
+                listOf(7, 14, 30, 90).indexOf(logRetentionDays).coerceAtLeast(0),
+            ) { index ->
+                logRetentionDays = listOf(7, 14, 30, 90)[index]
+                Container.settings.logRetentionDays = logRetentionDays
+                Logx.cleanup(logRetentionDays)
+                statusMessage = "日志保留时长已设为 $logRetentionDays 天"
+            }
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("nightread-log", Logx.exportText(24)))
-                    statusMessage = "日志已复制到剪贴板"
+                    clipboard.setPrimaryClip(ClipData.newPlainText("nightread-log", Logx.exportText(logExportHours)))
+                    statusMessage = "日志已复制到剪贴板（最近 $logExportHours 小时）"
                 }) { Text("复制日志") }
-                OutlinedButton(onClick = { exportLog(context) { statusMessage = it } }) {
+                OutlinedButton(onClick = { exportLog(context, logExportHours) { statusMessage = it } }) {
                     Text("导出日志文件")
                 }
             }
@@ -462,6 +489,11 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.secondary,
             )
+            TextButton(onClick = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("nightread-bridge-token", Container.settings.bridgeToken))
+                statusMessage = "接口令牌已复制"
+            }) { Text("复制接口令牌（请求头 X-NightRead-Token）") }
         }
 
         if (statusMessage.isNotEmpty()) {
@@ -477,10 +509,10 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
     }
 }
 
-private fun exportLog(context: Context, onResult: (String) -> Unit) {
+private fun exportLog(context: Context, hours: Int, onResult: (String) -> Unit) {
     val dir = java.io.File(context.filesDir, "logs").apply { mkdirs() }
     val file = java.io.File(dir, "nightread-export.log")
-    val text = Logx.exportText(72)
+    val text = Logx.exportText(hours)
     runCatching { file.writeText(text) }.onFailure {
         onResult("写入日志失败：${it.message}")
         return

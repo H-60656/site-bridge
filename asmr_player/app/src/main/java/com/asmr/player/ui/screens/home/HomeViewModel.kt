@@ -2,18 +2,27 @@ package com.asmr.player.ui.screens.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.asmr.player.data.prefs.SettingsStore
 import com.asmr.player.data.repo.AsmrRepository
+import com.asmr.player.data.repo.LibraryRepository
+import com.asmr.player.data.translate.MetadataTranslator
+import com.asmr.player.domain.SourceId
 import com.asmr.player.domain.WorkItem
 import com.asmr.player.domain.friendlyMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class HomeUiState(
     val items: List<WorkItem> = emptyList(),
+    val recommended: List<WorkItem> = emptyList(),
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
@@ -22,9 +31,14 @@ data class HomeUiState(
     val endReached: Boolean = false,
     val sortMode: Int = 0,
     val hideNsfw: Boolean = false,
+    val subtitleFilter: Int = HomeSort.SUBTITLE_ALL,
 )
 
-class HomeViewModel(private val repository: AsmrRepository) : ViewModel() {
+class HomeViewModel(
+    private val repository: AsmrRepository,
+    private val library: LibraryRepository,
+    private val settings: SettingsStore,
+) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
@@ -38,10 +52,19 @@ class HomeViewModel(private val repository: AsmrRepository) : ViewModel() {
     fun setHideNsfw(hide: Boolean) {
         _state.update { it.copy(hideNsfw = hide) }
     }
+
+    fun setSubtitleFilter(filter: Int) {
+        _state.update { it.copy(subtitleFilter = filter) }
+    }
     private var generation = 0
 
     init {
         refresh()
+        viewModelScope.launch {
+            repository.sourceId.drop(1).distinctUntilChanged().collect {
+                refresh()
+            }
+        }
     }
 
     fun refresh() {
@@ -55,8 +78,33 @@ class HomeViewModel(private val repository: AsmrRepository) : ViewModel() {
         load(page = current.page + 1, replace = false)
     }
 
+    private fun loadRecommendations(token: Int) {
+        viewModelScope.launch {
+            val favoriteCodes = library.favorites.first()
+                .mapNotNull { SourceId.hentaiCode(it.workId) }
+            val result = repository.recommendations(favoriteCodes)
+            if (token != generation) return@launch
+            result.onSuccess { recommended ->
+                _state.update { it.copy(recommended = recommended) }
+                translateVisible(recommended)
+            }
+        }
+    }
+
     fun dismissError() {
         _state.update { it.copy(error = null) }
+    }
+
+    private fun translateVisible(works: List<WorkItem>) {
+        if (works.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                MetadataTranslator.translateVisible(library, settings, works)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun load(page: Int, replace: Boolean) {
@@ -66,6 +114,7 @@ class HomeViewModel(private val repository: AsmrRepository) : ViewModel() {
                 loading = replace,
                 loadingMore = !replace,
                 error = null,
+                recommended = if (replace) emptyList() else it.recommended,
             )
         }
         job = viewModelScope.launch {
@@ -80,6 +129,7 @@ class HomeViewModel(private val repository: AsmrRepository) : ViewModel() {
                         val distinct = merged.distinctBy { it.id }
                         current.copy(
                             items = distinct,
+                            recommended = if (replace) pageData.recommended else current.recommended,
                             loading = false,
                             loadingMore = false,
                             page = page,
@@ -87,6 +137,8 @@ class HomeViewModel(private val repository: AsmrRepository) : ViewModel() {
                             endReached = pageData.items.isEmpty() || distinct.size >= pageData.totalCount,
                         )
                     }
+                    translateVisible(pageData.items + pageData.recommended)
+                    if (replace) loadRecommendations(token)
                 }
                 .onFailure { throwable ->
                     _state.update {

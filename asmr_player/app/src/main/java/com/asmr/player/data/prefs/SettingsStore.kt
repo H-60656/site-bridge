@@ -13,6 +13,7 @@ import com.asmr.player.data.remote.BaseUrl
 import com.asmr.player.data.remote.NetworkFactory
 import com.asmr.player.data.translate.TranslationConfig
 import com.asmr.player.data.translate.TranslationProvider
+import com.asmr.player.domain.SourceId
 import com.asmr.player.util.AppLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -43,6 +44,7 @@ private fun JSONObject.optIntIn(name: String, min: Int, max: Int): Int? {
 
 data class AppSettings(
     val baseUrl: String = "",
+    val sourceId: String = SourceId.ASMR_ONE.id,
     val blurNsfw: Boolean = false,
     val recentSearches: List<String> = emptyList(),
     val lastSpeed: Float = 1f,
@@ -63,8 +65,8 @@ data class AppSettings(
     val overlayClickThrough: Boolean = false,
     val wifiOnlyDownload: Boolean = false,
     val autoFavoriteStatus: Boolean = false,
-    val autoTranslateJapanese: Boolean = false,
-    val translationProvider: String = TranslationProvider.FREE.id,
+    val autoTranslateJapanese: Boolean = true,
+    val translationProvider: String = TranslationProvider.FIREFOX.id,
     val translationApiKey: String = "",
     val translationAppId: String = "",
     val translationBaseUrl: String = TranslationConfig.DEFAULT_BASE_URL,
@@ -80,6 +82,7 @@ class SettingsStore(private val context: Context) {
 
     private object Keys {
         val BASE_URL = stringPreferencesKey("base_url")
+        val SOURCE_ID = stringPreferencesKey("source_id")
         val BLUR_NSFW = booleanPreferencesKey("blur_nsfw")
         val SEARCHES = stringPreferencesKey("recent_searches")
         val SPEED = floatPreferencesKey("last_speed")
@@ -116,6 +119,7 @@ class SettingsStore(private val context: Context) {
         val current = settings.first()
         return JSONObject().apply {
             put("baseUrl", current.baseUrl)
+            put("sourceId", current.sourceId)
             put("blurNsfw", current.blurNsfw)
             put("recentSearches", JSONArray().apply { current.recentSearches.forEach { put(it) } })
             put("lastSpeed", current.lastSpeed.toDouble())
@@ -155,6 +159,9 @@ class SettingsStore(private val context: Context) {
                 if (incoming.isBlank() || BaseUrl.isValid(incoming)) {
                     prefs[Keys.BASE_URL] = BaseUrl.normalize(incoming)
                 }
+            }
+            if (json.has("sourceId")) {
+                prefs[Keys.SOURCE_ID] = SourceId.fromId(json.optString("sourceId")).id
             }
             if (json.has("blurNsfw")) prefs[Keys.BLUR_NSFW] = json.optBoolean("blurNsfw")
             if (json.has("recentSearches")) {
@@ -208,6 +215,7 @@ class SettingsStore(private val context: Context) {
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         AppSettings(
             baseUrl = prefs[Keys.BASE_URL].orEmpty(),
+            sourceId = prefs[Keys.SOURCE_ID]?.let { SourceId.fromId(it).id } ?: SourceId.ASMR_ONE.id,
             blurNsfw = prefs[Keys.BLUR_NSFW] ?: false,
             recentSearches = prefs[Keys.SEARCHES]
                 ?.split(SEPARATOR)
@@ -230,9 +238,9 @@ class SettingsStore(private val context: Context) {
             overlayClickThrough = prefs[Keys.OVERLAY_CLICK_THROUGH] ?: false,
             wifiOnlyDownload = prefs[Keys.WIFI_ONLY] ?: false,
             autoFavoriteStatus = prefs[Keys.AUTO_FAVORITE] ?: false,
-            autoTranslateJapanese = prefs[Keys.AUTO_TRANSLATE_JAPANESE] ?: false,
-            translationProvider = prefs[Keys.TRANSLATION_PROVIDER] ?: TranslationProvider.FREE.id,
-            translationApiKey = prefs[Keys.TRANSLATION_API_KEY].orEmpty(),
+            autoTranslateJapanese = prefs[Keys.AUTO_TRANSLATE_JAPANESE] ?: true,
+            translationProvider = prefs[Keys.TRANSLATION_PROVIDER] ?: TranslationProvider.FIREFOX.id,
+            translationApiKey = SecretStore.decrypt(prefs[Keys.TRANSLATION_API_KEY].orEmpty()),
             translationAppId = prefs[Keys.TRANSLATION_APP_ID].orEmpty(),
             translationBaseUrl = prefs[Keys.TRANSLATION_BASE_URL] ?: TranslationConfig.DEFAULT_BASE_URL,
             translationModel = prefs[Keys.TRANSLATION_MODEL] ?: TranslationConfig.DEFAULT_MODEL,
@@ -257,9 +265,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setBaseUrl(url: String) {
         val normalized = BaseUrl.normalize(url)
-        require(url.isBlank() || BaseUrl.isValid(normalized)) { "地址格式不正确" }
+        require(url.isBlank() || BaseUrl.isValid(normalized)) { "地址格式不正确（需 https://，http:// 仅限 127.0.0.1 / localhost）" }
         context.dataStore.edit { it[Keys.BASE_URL] = normalized }
         NetworkFactory.clear()
+    }
+
+    suspend fun setSourceId(source: SourceId) {
+        context.dataStore.edit { it[Keys.SOURCE_ID] = source.id }
     }
 
     suspend fun setBlurNsfw(value: Boolean) {
@@ -339,7 +351,7 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setTranslationApiKey(value: String) {
-        context.dataStore.edit { it[Keys.TRANSLATION_API_KEY] = value.trim() }
+        context.dataStore.edit { it[Keys.TRANSLATION_API_KEY] = SecretStore.encrypt(value.trim()) }
     }
 
     suspend fun setTranslationAppId(value: String) {

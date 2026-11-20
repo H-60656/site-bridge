@@ -27,6 +27,13 @@ class BridgeServer(context: Context, port: Int) : NanoHTTPD("127.0.0.1", port) {
                 Response.Status.FORBIDDEN,
             )
         }
+        val requested = session.uri.trimEnd('/').ifEmpty { "/" }
+        if (requested.startsWith("/api/") && requested != "/api/image" && !tokenAllowed(session)) {
+            return json(
+                JSONObject().put("error", JSONObject().put("message", "missing or invalid token")),
+                Response.Status.UNAUTHORIZED,
+            )
+        }
         return try {
             allowOrigin(session, route(session))
         } catch (error: Throwable) {
@@ -266,6 +273,9 @@ class BridgeServer(context: Context, port: Int) : NanoHTTPD("127.0.0.1", port) {
      * 本机页面与非浏览器客户端都不带 Origin；带 Origin 的一定是浏览器发起的跨源请求。
      * 只放行本服务自己的两个来源，别的站点就拿不到写接口（改网络模式、改代理、收藏）。
      */
+    private fun tokenAllowed(session: IHTTPSession): Boolean =
+        session.headers["x-nightread-token"]?.trim() == Container.settings.bridgeToken
+
     private fun originAllowed(session: IHTTPSession): Boolean {
         val origin = session.headers["origin"]?.trim().orEmpty()
         if (origin.isEmpty()) return true

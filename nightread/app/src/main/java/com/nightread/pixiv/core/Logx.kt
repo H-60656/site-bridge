@@ -31,7 +31,9 @@ object Logx {
         directory = File(context.filesDir, "logs").apply { mkdirs() }
         section("会话开始 v${BuildConfig.VERSION_NAME}")
         i("App", deviceLine())
-        cleanup(14)
+        val retention = context.getSharedPreferences("nightread_settings", Context.MODE_PRIVATE)
+            .getInt("log_retention_days", 14)
+        cleanup(retention)
     }
 
     fun file(): File? = directory?.let { File(it, FILE_NAME) }

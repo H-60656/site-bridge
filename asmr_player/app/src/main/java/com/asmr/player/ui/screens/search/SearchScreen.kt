@@ -166,6 +166,7 @@ fun SearchScreen(
                                 work = work,
                                 onClick = { onOpenWork(work.id) },
                                 blurNsfw = blurNsfw,
+                                showSubtitle = true,
                             )
                         }
                         item(span = { GridItemSpan(maxLineSpan) }) {

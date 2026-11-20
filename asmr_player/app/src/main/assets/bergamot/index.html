@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Bergamot</title>
+</head>
+<body>
+<script type="module">
+  import { BatchTranslator } from "./translator.js";
+
+  const translator = new BatchTranslator({
+    registryUrl: "https://appassets.local/bergamot/registry.json",
+    workerUrl: "https://appassets.local/bergamot/worker/translator-worker.js",
+    pivotLanguage: "en",
+    downloadTimeout: 0,
+    workers: 1,
+    batchSize: 8,
+  });
+
+  window.translateBatch = async function (payload, from, id) {
+    try {
+      const texts = JSON.parse(payload);
+      const responses = await Promise.all(texts.map((text) =>
+        translator.translate({
+          from,
+          to: "zh",
+          text,
+          html: false,
+          qualityScores: false,
+        }),
+      ));
+      const output = responses.map((response) => response.target.text);
+      Android.onResult(String(id), JSON.stringify(output));
+    } catch (error) {
+      Android.onError(String(id), String(error && error.message ? error.message : error));
+    }
+  };
+
+  window.bergamotReady = true;
+  Android.onReady();
+</script>
+</body>
+</html>

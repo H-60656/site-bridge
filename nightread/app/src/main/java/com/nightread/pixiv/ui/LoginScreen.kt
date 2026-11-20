@@ -132,16 +132,22 @@ fun LoginScreen(nav: NavHostController) {
                                     }
 
                                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                        val code = request?.url?.toString()?.let { extractCode(it) } ?: return false
-                                        handleCode(code)
-                                        return true
+                                        val url = request?.url?.toString().orEmpty()
+                                        extractCode(url)?.let {
+                                            handleCode(it)
+                                            return true
+                                        }
+                                        return !isPixivUrl(url)
                                     }
 
                                     @Deprecated("Deprecated in Java")
                                     override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                                        val code = url?.let { extractCode(it) } ?: return false
-                                        handleCode(code)
-                                        return true
+                                        val target = url.orEmpty()
+                                        extractCode(target)?.let {
+                                            handleCode(it)
+                                            return true
+                                        }
+                                        return !isPixivUrl(target)
                                     }
                                 }
                                 loadUrl(session.url)
@@ -279,6 +285,11 @@ private fun SectionCard(title: String, subtitle: String, content: @Composable ()
             content()
         }
     }
+}
+
+private fun isPixivUrl(url: String): Boolean {
+    val host = runCatching { Uri.parse(url).host }.getOrNull()?.lowercase() ?: return false
+    return host == "pixiv.net" || host.endsWith(".pixiv.net")
 }
 
 private fun extractCode(url: String): String? {

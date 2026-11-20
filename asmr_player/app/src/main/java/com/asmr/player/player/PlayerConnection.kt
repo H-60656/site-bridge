@@ -38,6 +38,8 @@ data class PlayerUiState(
     val album: String = "",
     val scripts: List<ScriptRef> = emptyList(),
     val artist: String = "",
+    val sourceWorkTitle: String = "",
+    val sourceTrackTitle: String = "",
     val artworkUri: String? = null,
     val coverPath: String? = null,
     val workId: Long = 0L,
@@ -233,6 +235,10 @@ object PlayerConnection {
             mediaId = player.currentMediaItem?.mediaId,
             title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(),
             artist = player.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty(),
+            sourceWorkTitle = player.currentMediaItem?.mediaMetadata?.extras
+                ?.getString(PlaybackExtras.KEY_SOURCE_WORK_TITLE).orEmpty(),
+            sourceTrackTitle = player.currentMediaItem?.mediaMetadata?.extras
+                ?.getString(PlaybackExtras.KEY_SOURCE_TRACK_TITLE).orEmpty(),
             album = player.currentMediaItem?.mediaMetadata?.albumTitle?.toString().orEmpty(),
             artworkUri = player.currentMediaItem?.mediaMetadata?.artworkUri?.toString(),
             coverPath = player.currentMediaItem?.mediaMetadata?.extras

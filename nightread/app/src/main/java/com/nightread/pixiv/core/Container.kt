@@ -149,6 +149,7 @@ object Container {
         offline = OfflineCache(api, images, db)
         safArchive = SafArchive(context, settings, images, meta, safIndex)
         download = DownloadManager(repository, downloads, cache, images, offline, meta, safArchive, db)
+        appScope.launch { runCatching { repository.flushPendingBookmarkDeletes() } }
         appScope.launch {
             safArchive.loadIndex()
             val moved = safArchive.migrateLegacy(downloads.all())
@@ -212,14 +213,40 @@ object Container {
         }
     }
 
-    suspend fun addToShelf(chapters: List<com.nightread.pixiv.net.Novel>): Int {
-        chapters.forEachIndexed { index, novel -> shelf.add(novel, index) }
-        if (chapters.isNotEmpty()) download.enqueue(chapters.mapIndexed { index, novel -> novel to index })
+    suspend fun addToShelf(chapters: List<com.nightread.pixiv.net.Novel>): Int =
+        downloadToShelf(chapters.mapIndexed { index, novel -> novel to index })
+
+    suspend fun downloadToShelf(chapters: List<Pair<com.nightread.pixiv.net.Novel, Int>>): Int {
+        chapters.forEach { (novel, index) -> shelf.add(novel, index) }
+        if (chapters.isNotEmpty()) download.enqueue(chapters)
         return chapters.size
+    }
+
+    suspend fun downloadAuthorMissing(authorId: Long): Int {
+        if (authorId <= 0L) return 0
+        val works = repository.authorWorks(authorId, 200, refresh = true)
+        val known = readableIds()
+        val queue = mutableListOf<Pair<com.nightread.pixiv.net.Novel, Int>>()
+        works.forEach { work ->
+            val chapters = if (work.seriesId > 0L) {
+                runCatching { repository.chaptersFor(work) }.getOrElse { listOf(work) }
+            } else {
+                listOf(work)
+            }
+            chapters.forEachIndexed { index, chapter ->
+                if (chapter.id !in known && queue.none { it.first.id == chapter.id }) queue.add(chapter to index)
+            }
+        }
+        if (queue.isEmpty()) return 0
+        downloadToShelf(queue)
+        return queue.size
     }
 
     fun readable(novelId: Long): Boolean =
         cache.readable(novelId) || (safArchive.ready() && safArchive.hasText(novelId))
+
+    fun readableIds(): Set<Long> =
+        cache.ids().toSet() + if (safArchive.ready()) safArchive.textIds() else emptySet()
 
     fun coverModel(raw: String, width: Int = 0, novelId: Long = 0L): Any {
         if (novelId > 0L && safArchive.ready()) {

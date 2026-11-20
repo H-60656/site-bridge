@@ -18,6 +18,7 @@ class OAuth(
 ) {
 
     private val refreshLock = Mutex()
+    @Volatile private var lastNetworkFailureAt = 0L
 
     suspend fun accessToken(forceRefresh: Boolean = false): String? {
         if (!settings.loggedIn) return null
@@ -30,6 +31,7 @@ class OAuth(
         if (!settings.loggedIn) return null
         val refreshToken = settings.refreshToken
         if (refreshToken.isEmpty()) return settings.accessToken.ifEmpty { null }
+        if (System.currentTimeMillis() - lastNetworkFailureAt < NETWORK_COOLDOWN_MS) return null
         val form = mutableMapOf(
             "grant_type" to "refresh_token",
             "refresh_token" to refreshToken,
@@ -50,6 +52,7 @@ class OAuth(
         }.getOrElse {
             // 网络异常时不能把手里这枚已经过期的 accessToken 返回给调用方：
             // 调用方正是在 401 之后才来刷新的，拿回同一枚必然再 401，等于白跑一轮。
+            lastNetworkFailureAt = System.currentTimeMillis()
             Logx.w("OAuth", "刷新令牌时网络异常：${it.message}")
             return null
         }
@@ -58,8 +61,13 @@ class OAuth(
             if (settings.accessToken.isNotEmpty() && response.code >= 500) return settings.accessToken
             throw HttpException("刷新令牌被拒绝（HTTP ${response.code}）：${serverMessage(response.text)}", response.code, response.text.take(300))
         }
+        lastNetworkFailureAt = 0L
         storeTokens(JSONObject(response.text))
         settings.accessToken.ifEmpty { null }
+    }
+
+    private companion object {
+        const val NETWORK_COOLDOWN_MS = 30_000L
     }
 
     suspend fun exchangeCode(code: String, verifier: String): LoginResult = withContext(Dispatchers.IO) {

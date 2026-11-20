@@ -8,6 +8,7 @@ import com.asmr.player.AsmrApp
 import com.asmr.player.data.backup.BackupManager
 import com.asmr.player.data.prefs.SettingsStore
 import com.asmr.player.data.prefs.translationConfig
+import com.asmr.player.data.translate.BergamotEngine
 import com.asmr.player.data.translate.OnlineTranslator
 import com.asmr.player.data.translate.TranslationConfig
 import com.asmr.player.data.translate.TranslationProvider
@@ -15,6 +16,7 @@ import com.asmr.player.download.LocalImporter
 import com.asmr.player.data.remote.BaseUrl
 import com.asmr.player.data.remote.NetworkFactory
 import com.asmr.player.data.repo.LibraryRepository
+import com.asmr.player.domain.SourceId
 import com.asmr.player.domain.friendlyMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,7 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val draftBaseUrl: String = "",
+    val sourceId: String = SourceId.ASMR_ONE.id,
     val testing: Boolean = false,
     val saving: Boolean = false,
     val testMessage: String? = null,
@@ -48,8 +51,8 @@ data class SettingsUiState(
     val overlayClickThrough: Boolean = false,
     val wifiOnlyDownload: Boolean = false,
     val autoFavoriteStatus: Boolean = false,
-    val autoTranslateJapanese: Boolean = false,
-    val translationProvider: String = TranslationProvider.FREE.id,
+    val autoTranslateJapanese: Boolean = true,
+    val translationProvider: String = TranslationProvider.FIREFOX.id,
     val translationApiKey: String = "",
     val translationAppId: String = "",
     val translationBaseUrl: String = TranslationConfig.DEFAULT_BASE_URL,
@@ -59,6 +62,11 @@ data class SettingsUiState(
     val translationMessage: String? = null,
     val translationOk: Boolean? = null,
     val translationCacheBytes: Long = 0L,
+    val firefoxDownloading: Boolean = false,
+    val firefoxProgress: Int = 0,
+    val firefoxDownloadedBytes: Long = 0L,
+    val firefoxTotalBytes: Long = 0L,
+    val firefoxStatus: String = "",
     val subtitleColor: Int = 0xFFF3EC,
     val strictTls: Boolean = false,
     val logExportHours: Int = 24,
@@ -121,6 +129,51 @@ class SettingsViewModel(
 
     init {
         viewModelScope.launch {
+            BergamotEngine.state.collect { value ->
+                _state.update { current ->
+                    when (value) {
+                        is BergamotEngine.State.Idle -> current.copy(
+                            firefoxDownloading = false,
+                            firefoxProgress = 0,
+                            firefoxDownloadedBytes = 0L,
+                            firefoxTotalBytes = 0L,
+                            firefoxStatus = "离线模型尚未下载",
+                        )
+
+                        is BergamotEngine.State.Downloading -> {
+                            val progress = if (value.total > 0L) {
+                                ((value.downloaded * 100L) / value.total).toInt()
+                            } else {
+                                0
+                            }
+                            current.copy(
+                                firefoxDownloading = true,
+                                firefoxProgress = progress,
+                                firefoxDownloadedBytes = value.downloaded,
+                                firefoxTotalBytes = value.total,
+                                firefoxStatus = if (value.current.isBlank()) {
+                                    "正在准备模型"
+                                } else {
+                                    "正在下载 ${value.current} · $progress%"
+                                },
+                            )
+                        }
+
+                        is BergamotEngine.State.Ready -> current.copy(
+                            firefoxDownloading = false,
+                            firefoxProgress = 100,
+                            firefoxStatus = "离线模型已就绪",
+                        )
+
+                        is BergamotEngine.State.Failed -> current.copy(
+                            firefoxDownloading = false,
+                            firefoxStatus = "下载失败：${value.message}",
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
             settings.settings.collect { value ->
                 val stored = BaseUrl.display(value.baseUrl)
                 _state.update { current ->
@@ -128,6 +181,7 @@ class SettingsViewModel(
                         // 只有输入框还停留在上次同步值（用户没动过）时才覆盖，
                         // 否则用户正在编辑的内容会被持久化流冲掉。
                         draftBaseUrl = if (current.draftBaseUrl == syncedBaseUrl) stored else current.draftBaseUrl,
+                        sourceId = SourceId.fromId(value.sourceId).id,
                         blurNsfw = value.blurNsfw,
                         sleepFade = value.sleepFade,
                         audioQualityFirst = value.audioQualityFirst,
@@ -222,10 +276,15 @@ class SettingsViewModel(
         _state.update { it.copy(draftBaseUrl = value, testMessage = null, testOk = null) }
     }
 
+    fun setSource(source: SourceId) {
+        _state.update { it.copy(sourceId = source.id) }
+        viewModelScope.launch { settings.setSourceId(source) }
+    }
+
     fun testConnection() {
         val draft = BaseUrl.normalize(_state.value.draftBaseUrl)
         if (!BaseUrl.isUsable(draft)) {
-            _state.update { it.copy(testMessage = "请填一个形如 http://192.168.1.10:8765 的地址", testOk = false) }
+            _state.update { it.copy(testMessage = "请填一个形如 https://example.com 的地址（http:// 只允许 127.0.0.1 / localhost）", testOk = false) }
             return
         }
         _state.update { it.copy(testing = true, testMessage = null, testOk = null) }
@@ -255,7 +314,7 @@ class SettingsViewModel(
     fun save() {
         val draft = BaseUrl.normalize(_state.value.draftBaseUrl)
         if (draft.isNotEmpty() && !BaseUrl.isUsable(draft)) {
-            _state.update { it.copy(testMessage = "地址格式不对，示例：http://192.168.1.10:8765", testOk = false) }
+            _state.update { it.copy(testMessage = "地址格式不对，示例：https://example.com（http:// 只允许 127.0.0.1 / localhost）", testOk = false) }
             return
         }
         _state.update { it.copy(saving = true) }
@@ -385,6 +444,11 @@ class SettingsViewModel(
             )
         }
         settings.setTranslationProvider(provider.id)
+        if (provider == TranslationProvider.FIREFOX) {
+            settings.setAutoTranslateJapanese(true)
+            _state.update { it.copy(autoTranslateJapanese = true) }
+            preloadFirefoxModels()
+        }
     }
 
     fun setTranslationApiKey(value: String) {
@@ -415,6 +479,25 @@ class SettingsViewModel(
         _state.update {
             it.copy(translationProxyUrl = value, translationMessage = null, translationOk = null)
         }
+    }
+
+    fun preloadFirefoxModels() = viewModelScope.launch {
+        if (BergamotEngine.isReady()) return@launch
+        _state.update {
+            it.copy(
+                firefoxDownloading = true,
+                firefoxStatus = "正在准备模型",
+            )
+        }
+        runCatching { BergamotEngine.preload() }
+            .onFailure { throwable ->
+                _state.update {
+                    it.copy(
+                        firefoxDownloading = false,
+                        firefoxStatus = "下载失败：${throwable.message ?: "未知错误"}",
+                    )
+                }
+            }
     }
 
     fun saveTranslationConfig() = viewModelScope.launch {

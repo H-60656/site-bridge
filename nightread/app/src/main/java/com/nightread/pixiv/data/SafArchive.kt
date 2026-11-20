@@ -233,6 +233,8 @@ class SafArchive(
         return runCatching { permitted(context.contentResolver, Uri.parse(treeUri)) }.getOrDefault(false)
     }
 
+    fun textIds(): Set<Long> = runCatching { ensureIndex()?.texts?.keys?.toSet() ?: emptySet() }.getOrDefault(emptySet())
+
     fun hasText(novelId: Long): Boolean {
         val treeUri = settings.downloadDirUri
         if (treeUri.isBlank()) return false

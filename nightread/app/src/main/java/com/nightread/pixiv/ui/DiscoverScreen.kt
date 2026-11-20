@@ -36,7 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.nightread.pixiv.core.Container
 import com.nightread.pixiv.net.Novel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class DiscoverTab(val key: String, val label: String, val mode: String = "")
 
@@ -65,6 +67,7 @@ fun DiscoverScreen(nav: NavHostController) {
     // 一次算好所有进度：原来每个 item 组合里都单查一次 SQLite（progressOf 内部 rawQuery），
     // 滚动时主线程逐行查询，书签一变整表重查。
     var progress by remember { mutableStateOf<Map<Long, Float>>(emptyMap()) }
+    var shelfIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -72,6 +75,7 @@ fun DiscoverScreen(nav: NavHostController) {
         NovelQuickActions.run(novel) { message ->
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
+        novels = novels.filterNot { it.id == novel.id }
     }
     val listState = rememberLazyListState()
 
@@ -82,6 +86,7 @@ fun DiscoverScreen(nav: NavHostController) {
         nextUrl = ""
         error = ""
         loading = true
+        shelfIds = withContext(Dispatchers.IO) { Container.shelf.all().map { it.novelId }.toSet() }
         val result = runCatching {
             when {
                 tab.key == "recommended" -> Container.repository.recommended(force = refreshKey > 0)
@@ -90,7 +95,7 @@ fun DiscoverScreen(nav: NavHostController) {
             }
         }
         result.onSuccess {
-            novels = it.novels
+            novels = visible(it.novels, shelfIds)
             nextUrl = it.nextUrl
         }.onFailure {
             error = friendlyMessage(it)
@@ -213,6 +218,8 @@ fun DiscoverScreen(nav: NavHostController) {
                                 if (loading) return@TextButton
                                 loading = true
                                 scope.launch {
+                                    val ids = withContext(Dispatchers.IO) { Container.shelf.all().map { it.novelId }.toSet() }
+                                    shelfIds = ids
                                     runCatching {
                                         when {
                                             tab.key == "recommended" -> Container.repository.recommended(nextUrl)
@@ -220,7 +227,7 @@ fun DiscoverScreen(nav: NavHostController) {
                                             else -> Container.repository.ranking(tab.mode, nextUrl)
                                         }
                                     }.onSuccess {
-                                        novels = novels + it.novels
+                                        novels = (novels + visible(it.novels, ids)).distinctBy { novel -> novel.id }
                                         nextUrl = it.nextUrl
                                     }.onFailure { error = friendlyMessage(it) }
                                     loading = false
@@ -239,6 +246,10 @@ fun DiscoverScreen(nav: NavHostController) {
             item { Spacer(Modifier.height(16.dp)) }
         }
     }
+}
+
+private fun visible(novels: List<Novel>, shelfIds: Set<Long>): List<Novel> = novels.filter {
+    it.id !in shelfIds && (it.textLength <= 0 || it.textLength >= 200)
 }
 
 @Composable

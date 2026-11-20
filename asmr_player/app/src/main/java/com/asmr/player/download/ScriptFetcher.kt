@@ -4,13 +4,12 @@ import android.content.Context
 import com.asmr.player.AsmrApp
 import com.asmr.player.data.local.DownloadEntity
 import com.asmr.player.data.local.storedLocation
-import com.asmr.player.data.remote.EchTunnel
-import com.asmr.player.data.remote.Upstream
-import com.asmr.player.data.script.ScriptTextDecoder
+import com.asmr.player.data.remote.ScriptHttp
 import com.asmr.player.domain.ScriptRef
+import com.asmr.player.domain.forAlbum
+import com.asmr.player.domain.forTrack
 import com.asmr.player.util.AppLog
 import com.asmr.player.ui.screens.player.ScriptParser
-import okhttp3.Request
 import java.io.File
 
 object ScriptFetcher {
@@ -18,9 +17,15 @@ object ScriptFetcher {
     private const val MAX_CANDIDATES = 3
 
     suspend fun save(context: Context, entity: DownloadEntity, tree: String): Boolean {
-        val candidates = (ScriptRef.decode(entity.scripts).ifEmpty {
+        val storedScripts = ScriptRef.decode(entity.scripts)
+        val source = storedScripts.ifEmpty {
             com.asmr.player.data.local.WorkCache.readScripts(context, entity.workId)
-        }).sortedBy { it.language.rank }.take(MAX_CANDIDATES)
+        }
+        val scoped = source.forAlbum(entity.folders)
+        val candidates = scoped.forTrack(entity.folders, entity.trackTitle)
+            .ifEmpty { scoped }
+            .sortedBy { it.language.rank }
+            .take(MAX_CANDIDATES)
         if (candidates.isEmpty()) return false
         var bestScore = Int.MAX_VALUE
         var bestText = ""
@@ -78,19 +83,10 @@ object ScriptFetcher {
         return DownloadStorage.locationOf(document)
     }
 
-    private suspend fun fetch(url: String): String? = runCatching {
-        val request = Request.Builder()
-            .url(EchTunnel.wrap(url))
-            .header("Accept", "text/plain,*/*")
-            .header(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36",
-            )
-            .build()
-        Upstream.api.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val bytes = response.body?.bytes() ?: return null
-            ScriptTextDecoder.decode(bytes, response.header("Content-Type"))
+    private suspend fun fetch(url: String): String? =
+        if (url.startsWith(com.asmr.player.data.remote.AsmrHentaiSource.SCRIPT_PREFIX)) {
+            AsmrApp.instance.asmr.scriptText(url).getOrNull()?.takeIf { it.isNotBlank() }
+        } else {
+            ScriptHttp.fetch(url).getOrNull()?.takeIf { it.isNotBlank() }
         }
-    }.getOrNull()
 }

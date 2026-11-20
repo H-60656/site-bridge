@@ -130,7 +130,8 @@ object NovelJson {
     fun page(json: JSONObject, key: String = "novels"): NovelPage {
         val novels = list(json.optJSONArray(key))
         val ranking = list(json.optJSONArray("ranking_novels"))
-        return NovelPage(novels, json.optString("next_url"), ranking)
+        val next = json.optString("next_url").takeUnless { it.isBlank() || it == "null" }.orEmpty()
+        return NovelPage(novels, next, ranking)
     }
 
     fun images(novel: JSONObject?): Map<String, Map<String, String>> {

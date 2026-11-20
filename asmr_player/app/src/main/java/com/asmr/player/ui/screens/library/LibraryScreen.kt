@@ -62,11 +62,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asmr.player.data.local.DownloadEntity
 import com.asmr.player.data.local.FavoriteStatus
 import com.asmr.player.data.local.DownloadState
+import com.asmr.player.data.translate.MetaTranslationKind
 import com.asmr.player.data.local.FavoriteEntity
 import com.asmr.player.data.local.HistoryEntity
 import com.asmr.player.ui.components.AmbientBackground
 import com.asmr.player.ui.components.CoverImage
 import com.asmr.player.ui.components.EmptyState
+import com.asmr.player.ui.components.LocalMetaTranslations
+import com.asmr.player.ui.components.OriginalLanguageNote
+import com.asmr.player.ui.components.SubtitleBadge
+import com.asmr.player.ui.components.translatedMeta
 import com.asmr.player.ui.components.formatMillis
 import com.asmr.player.util.formatSize
 import com.asmr.player.ui.theme.Coral
@@ -360,22 +365,33 @@ private fun DownloadTaskRow(
     val ratio = if (entity.totalBytes > 0) {
         (entity.downloadedBytes.toFloat() / entity.totalBytes).coerceIn(0f, 1f)
     } else 0f
+    val translations = LocalMetaTranslations.current
+    val displayTrackTitle = translations.translatedMeta(MetaTranslationKind.TRACK_TITLE, entity.trackTitle)
+    val displayWorkTitle = translations.translatedMeta(MetaTranslationKind.WORK_TITLE, entity.workTitle)
     Column(modifier = Modifier.padding(vertical = 8.dp)) {
         Text(
-            text = entity.trackTitle,
+            text = displayTrackTitle,
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = "${entity.workTitle} · ${downloadStateLabel(entity.state)} · ${formatSize(entity.downloadedBytes)}/${formatSize(entity.totalBytes)}",
-            style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "$displayWorkTitle · ${downloadStateLabel(entity.state)} · ${formatSize(entity.downloadedBytes)}/${formatSize(entity.totalBytes)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            SubtitleBadge(hasSubtitle = entity.scripts.isNotBlank() || entity.scriptPath.isNotBlank())
+        }
+        if (displayWorkTitle != entity.workTitle) {
+            OriginalLanguageNote(source = entity.workTitle)
+        }
         Spacer(Modifier.height(6.dp))
         Box(
             modifier = Modifier
@@ -475,6 +491,9 @@ private fun FavoriteRow(
     onRemove: () -> Unit,
 ) {
     var statusMenu by remember { mutableStateOf(false) }
+    val translations = LocalMetaTranslations.current
+    val displayTitle = translations.translatedMeta(MetaTranslationKind.WORK_TITLE, entity.title)
+    val displayCircle = translations.translatedMeta(MetaTranslationKind.CIRCLE, entity.circle)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -491,15 +510,18 @@ private fun FavoriteRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = entity.title,
+                text = displayTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (displayTitle != entity.title) {
+                OriginalLanguageNote(source = entity.title)
+            }
             Spacer(Modifier.height(3.dp))
             Text(
-                text = "${entity.circle} · ${entity.trackCount} 音轨" + if (entity.hall) " · 殿堂" else "",
+                text = "$displayCircle · ${entity.trackCount} 音轨" + if (entity.hall) " · 殿堂" else "",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
                 maxLines = 1,
@@ -556,6 +578,9 @@ private fun HistoryRow(
     } else {
         0f
     }
+    val translations = LocalMetaTranslations.current
+    val displayWorkTitle = translations.translatedMeta(MetaTranslationKind.WORK_TITLE, entity.workTitle)
+    val displayTrackTitle = translations.translatedMeta(MetaTranslationKind.TRACK_TITLE, entity.trackTitle)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -586,15 +611,18 @@ private fun HistoryRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = entity.workTitle.ifBlank { "作品 #${entity.workId}" },
+                text = displayWorkTitle.ifBlank { "作品 #${entity.workId}" },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (displayWorkTitle != entity.workTitle) {
+                OriginalLanguageNote(source = entity.workTitle)
+            }
             Spacer(Modifier.height(3.dp))
             Text(
-                text = entity.trackTitle.ifBlank { "音轨 ${entity.trackHash.substringAfterLast('/')}" },
+                text = displayTrackTitle.ifBlank { "音轨 ${entity.trackHash.substringAfterLast('/')}" },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 maxLines = 1,
@@ -628,6 +656,8 @@ private fun DownloadProjectRow(
     onDelete: () -> Unit,
     onRepair: () -> Unit,
 ) {
+    val translations = LocalMetaTranslations.current
+    val displayTitle = translations.translatedMeta(MetaTranslationKind.WORK_TITLE, project.title)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -644,15 +674,22 @@ private fun DownloadProjectRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = project.title,
+                text = displayTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (displayTitle != project.title) {
+                OriginalLanguageNote(source = project.title)
+            }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "已下载 ${project.done}/${project.total} · 字幕 ${project.scripts} 条 · ${formatSize(project.bytes)}",
+                text = buildString {
+                    append("已下载 ${project.done}/${project.total} · ")
+                    if (project.scripts > 0) append("字幕 ${project.scripts} 条") else append("无字幕")
+                    append(" · ${formatSize(project.bytes)}")
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
             )

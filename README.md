@@ -57,10 +57,12 @@ Pixiv 官方 App API（`app-api.pixiv.net`）调用方式（请求签名、OAuth
 > 不挂路由、不进分享包（登记在 `SOFTWARE_PROJECTS` 里，`uses_methods=("asmr_one",)`）。源码入库，
 > 但 `app/src/main/cpp/libs/` 那两份预编译 BoringSSL 静态库（41 MB，占该子项目 93%）刻意不入库 ——
 > 任何装了 NDK 27 + Go 的机器都能照 `asmr_player/README.md` 第四节重编；构建说明、已知限制
-> （只打 arm64-v8a、未在真机跑过等）都在那份 README 里。
+> （只打 arm64-v8a、未在真机跑过等）都在那份 README 里。3.5.41 起多了一条随包的
+> **离线翻译**链路：`app/src/main/assets/bergamot/` 里是 Mozilla Bergamot 的 WASM 引擎
+> （5.2 MB，模型首次启用时按需下载并校验 sha256），配合 `data/translate/` 在线翻译兜底。
 >
 > 第三个**软件子项目 `nightread/`**：Pixiv 小说的 Android 客户端（Kotlin + Compose + NanoHTTPD），
-> 「夜读 Pixiv」1.0.67。它把 pixiv 那一站验证过的四件事搬进了 App：**DoH 查 A 记录与 type=65 的 ECH
+> 「夜读 Pixiv」1.0.88。它把 pixiv 那一站验证过的四件事搬进了 App：**DoH 查 A 记录与 type=65 的 ECH
 > 配置**、**只协商 TLS 1.3 并用 `SSL_set1_ech_config_list` 下发 ECH**、**ECH 被边缘拒答（错误码 3）
 > 就作废配置重新拉取**、**直连与内置层并发赛跑取先成功者**。它与前两个的区别是连接层**三通道并存**：
 > OkHttp 直连、`native/novelcrypto.c` 经 JNI 驱动 OpenSSL 4.x（IP 池 + DoH + ECH）、以及 App 自己

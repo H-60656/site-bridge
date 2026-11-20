@@ -1,18 +1,22 @@
 # 把 `nightread/` 纳入整理的记录
 
-`nightread/`（夜读 Pixiv，`com.nightread.pixiv` 1.0.67）是**软件子项目**：登记在
+`nightread/`（夜读 Pixiv，`com.nightread.pixiv` 1.0.88）是**软件子项目**：登记在
 `scripts/sites.py` 的 `SOFTWARE_PROJECTS` 里（`uses_methods=("pixiv",)` —— 它把 pixiv
 那一站验证过的「DoH 拿 ECH 配置 + 固定 IP 池 / 只协商 TLS 1.3 并下发 ECH / 错误码 3 就作废
 配置重取 / 直连与内置层并发赛跑」搬进了 App），进 `python scripts/check_boundary.py` 的
 「根目录归属」与「方法层」两项检查，但不进 `SITES`、不打进分享包、没有 Python 侧依赖。
 
 和 `hiwara/` 的区别在归属形态：它**不是**上游仓库的镜像，也没有同步脚本 —— 源码从哪里来
-就是从哪里来（一个 `夜读Pixiv_v1.0.67_src.zip`），本仓库是它唯一的版本历史。所以
+就是从哪里来（一个 `夜读Pixiv_v1.0.88_src.zip`），本仓库是它唯一的版本历史。所以
 `upstream` 与 `sync_script` 都空着，`build_script` 指向本项目补的 `nightread/gradlew`。
 
-**用户明确要求「不需要构建，构建会在其他地方进行」**，所以这条线到「源码进版本控制 +
-能被别人照文档构建」为止：本机没有 ANDROID_HOME / gradle / kotlinc，一次都没编译过，
-所有改动都只做了静态审查。
+**用户明确要求「不需要构建，构建会在其他地方进行」**，所以 1.0.67 那次纳入到「源码进版本
+控制 + 能被别人照文档构建」为止：本机当时没有 ANDROID_HOME / gradle / kotlinc，一次都没
+编译过，所有改动都只做了静态审查。
+
+1.0.88 同步那次补上了本机工具链（`_scratch/gradle-home` + 本机 JDK 21 + SDK 36），
+`./gradlew :app:assembleDebug` 实跑通过、产出 `app-debug.apk` 20.72 MB，所以那一版是
+**编译验证过**的；见第 3 节末尾。
 
 ## 0. 前提条件（已就位）
 
@@ -28,10 +32,11 @@
 
 ## 1. 让 `nightread/` 进版本控制（已完成）
 
-`git ls-files nightread` 现在是 **73 个文件**（源码包原本 73 个，减去三个不入库的 `.so`
-与两份签名材料，加上补的 gradle wrapper 四个文件与 `native/CMakeLists.txt`）：
-73 − 3 − 2 + 4 + 1 = 73。`git status --short --ignored=matching nightread` 里 `!!`
-只剩三条，正是该挡的那三样。
+`git ls-files nightread` 现在是 **76 个文件**（1.0.88 源码包 79 个，减去三个不入库的 `.so`）：
+79 − 3 = 76。1.0.88 起源码包自己带了 gradle wrapper 四个文件与 `native/CMakeLists.txt`，
+不再需要本项目补；签名材料也不在包里。`git status --short --ignored=matching nightread`
+里的 `!!` 只剩 `jniLibs/`、`keystore.properties`、`nightread-release.jks`、`local.properties`
+与三个构建产物目录，正是该挡的那几样。
 
 判断标准与 `hiwara/` 那条一样：`git status --ignored=matching` 里 `nightread/` 名下只剩
 生成物。**`git add -An` 不要接管道**（`| Measure-Object`、`> file 2>&1` 都会撞上本机命名
@@ -57,14 +62,16 @@
 
 ### 为什么源码包本身不入库
 
-`夜读Pixiv_v1.0.67_src.zip`（3.5 MB）解开就是 `nightread/` 的全部内容，`nightread/` 目录
+`夜读Pixiv_v1.0.88_src.zip`（3.5 MB）解开就是 `nightread/` 的全部内容，`nightread/` 目录
 与它逐文件相同。留着等于让 git 历史背一份完全重复的快照，所以 `.gitignore` 里挡了
 `夜读Pixiv_*_src.zip`（这条规则没锚目录，将来版本号变了也照样生效）。
 
 ## 2. 入库时一并修掉的缺陷
 
-原始源码包里有一批能定位到具体行、能说清后果的缺陷。按「不改行为、只修明确的错」的原则
-挑着改，全部是静态修改（本机不能编译，没有一条经过运行验证）：
+原始 1.0.67 源码包里有一批能定位到具体行、能说清后果的缺陷。按「不改行为、只修明确的错」的
+原则挑着改。这些改动当时是纯静态的（本机不能编译）；1.0.88 同步时逐条复查过，**全部仍在
+上游源码里**（上游把它们带走了），并且这一版在本机编过 Android debug 包，所以至少「能编译」
+这条已经过了 —— 但仍然**没有一条经过运行时复现验证**：
 
 | 类别 | 位置 | 修了什么 |
 | --- | --- | --- |
@@ -124,12 +131,35 @@
 一条 CI 也没挂：跑 Kotlin 编译要 Android SDK + 一份 2 GB 的缓存，跑 C 编译要 NDK，
 和 `hiwara/` 那条「APK 构建依赖 4.7 GB 工具链，CI 里装不划算」是同一个判断。
 
+### 1.0.88 同步时真的在本机编过一次
+
+上面那些「不做」是 1.0.67 纳入时的边界（`assembleRelease` 与真机回归至今没做过，仍然是边界）。
+1.0.88 同步后条件变了，debug 构建实测通过：
+
+```
+cd nightread
+$env:GRADLE_USER_HOME="...\_scratch\gradle-home"      # 不设会撞 C:\Users\...\.gradle 的锁文件被拒
+$env:ANDROID_USER_HOME="...\_scratch\android-home"    # 不设会撞 debug.keystore.lock 的 AccessDenied
+./gradlew :app:assembleDebug --console=plain --no-daemon
+```
+
+`BUILD SUCCESSFUL in 47s`，产物 `app/build/outputs/apk/debug/app-debug.apk` 20.72 MB。
+只有 3 条 deprecation 警告（`Logx.kt` 的 `val id: Long` 遮蔽、`LocalClipboardManager`
+已弃用、`Divider` 改名 `HorizontalDivider`），`stripDebugDebugSymbols` 报四个 `.so`
+无法 strip、按原样打包，属正常。
+
+asmr_player 那边同样是本机编的：`:app:testDebugUnitTest` 35 项全绿（3m18s），
+`:app:assembleDebug` 卡在 CMake `try_compile` —— 本机 SDK 目录只读、装不了 `cmake;3.22.1`，
+手工解压一份到 `_scratch/dl/cmake` 并写 `local.properties` 的 `cmake.dir` 后能进配置阶段，
+但 try_compile 五十多分钟无进展，只能掐掉。native 侧（`app/src/main/cpp`，110 个文件）
+本轮与源包逐字节相同，所以这一项不构成未验证的改动面。
+
 ## 4. 不建议做的事
 
 - **别把 `nightread/` 塞进 `SITES`**：`make_share_packages.py` 与 `tests/test_packaging.py`
   断言「分享包数 == `len(SITES) + 4`」，塞进去会直接炸；而且 `SITES` 的语义是**验证载体**，
   `nightread/` 是落点。
-- **别把它的文档搬进根 `README.md`**：功能清单、内置接口全表、更新记录（1.0.0 → 1.0.67）
+- **别把它的文档搬进根 `README.md`**：功能清单、内置接口全表、更新记录（1.0.0 → 1.0.88）
   都在 `nightread/README.md`，根 README 只留一段「它是什么、在哪、怎么构建」。
 - **别把它 `upstream` 化**：它不是任何公开仓库的镜像，没有同步脚本可写。真要接上游，先确认
   上游真的存在且有可用的补丁机制，不然只会长成一份没人能复现的 diff。

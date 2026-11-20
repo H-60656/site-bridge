@@ -1,5 +1,6 @@
 package com.asmr.player.ui.screens.home
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,12 +10,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -31,12 +36,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.asmr.player.data.translate.MetaTranslationKind
 import com.asmr.player.ui.components.AmbientBackground
 import com.asmr.player.ui.components.EmptyState
 import com.asmr.player.ui.components.ErrorPanel
 import com.asmr.player.ui.components.LoadingRow
+import com.asmr.player.ui.components.LocalMetaTranslations
+import com.asmr.player.ui.components.SectionHeader
 import com.asmr.player.ui.components.WorkCard
 import com.asmr.player.ui.components.formatCount
+import com.asmr.player.ui.components.translatedMeta
 import com.asmr.player.ui.theme.TextSecondary
 
 @Composable
@@ -50,6 +59,11 @@ fun HomeScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
+    val translations = LocalMetaTranslations.current
+
+    LaunchedEffect(state.sortMode, state.hideNsfw, state.subtitleFilter) {
+        gridState.scrollToItem(0)
+    }
 
     AmbientBackground(modifier = modifier) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -105,18 +119,41 @@ fun HomeScreen(
                     )
                 }
                 else -> {
-                    val shown = remember(state.items, state.sortMode, state.hideNsfw) {
-                        val filtered = if (state.hideNsfw) state.items.filter { !it.nsfw } else state.items
-                        when (state.sortMode) {
-                            1 -> filtered.sortedBy { it.title }
-                            2 -> filtered.sortedByDescending { it.durationSec }
-                            3 -> filtered.sortedByDescending { it.rate }
-                            else -> filtered
-                        }
+                    val recommended = remember(state.recommended, state.hideNsfw, state.subtitleFilter) {
+                        state.recommended
+                            .filter { work ->
+                                (!state.hideNsfw || !work.nsfw) && when (state.subtitleFilter) {
+                                    HomeSort.SUBTITLE_ONLY -> work.hasSubtitle
+                                    HomeSort.SUBTITLE_NONE -> !work.hasSubtitle
+                                    else -> true
+                                }
+                            }
+                            .distinctBy { it.id }
+                    }
+                    val recommendedIds = remember(recommended) { recommended.map { it.id }.toSet() }
+                    val shown = remember(
+                        state.items,
+                        state.sortMode,
+                        state.hideNsfw,
+                        state.subtitleFilter,
+                        recommendedIds,
+                        translations,
+                    ) {
+                        HomeSort.visible(
+                            items = state.items,
+                            mode = state.sortMode,
+                            hideNsfw = state.hideNsfw,
+                            recommendedIds = recommendedIds,
+                            subtitleFilter = state.subtitleFilter,
+                            titleOf = { work ->
+                                translations.translatedMeta(MetaTranslationKind.WORK_TITLE, work.title)
+                            },
+                        )
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -132,6 +169,32 @@ fun HomeScreen(
                             onClick = { viewModel.setHideNsfw(!state.hideNsfw) },
                             label = { Text("隐藏敏感") },
                         )
+                        FilterChip(
+                            selected = state.subtitleFilter == HomeSort.SUBTITLE_ONLY,
+                            onClick = {
+                                viewModel.setSubtitleFilter(
+                                    if (state.subtitleFilter == HomeSort.SUBTITLE_ONLY) {
+                                        HomeSort.SUBTITLE_ALL
+                                    } else {
+                                        HomeSort.SUBTITLE_ONLY
+                                    },
+                                )
+                            },
+                            label = { Text("有字幕") },
+                        )
+                        FilterChip(
+                            selected = state.subtitleFilter == HomeSort.SUBTITLE_NONE,
+                            onClick = {
+                                viewModel.setSubtitleFilter(
+                                    if (state.subtitleFilter == HomeSort.SUBTITLE_NONE) {
+                                        HomeSort.SUBTITLE_ALL
+                                    } else {
+                                        HomeSort.SUBTITLE_NONE
+                                    },
+                                )
+                            },
+                            label = { Text("无字幕") },
+                        )
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
@@ -146,11 +209,21 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
+                        if (recommended.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                RecommendationSection(
+                                    works = recommended,
+                                    blurNsfw = blurNsfw,
+                                    onOpenWork = onOpenWork,
+                                )
+                            }
+                        }
                         items(shown, key = { it.id }) { work ->
                             WorkCard(
                                 work = work,
                                 onClick = { onOpenWork(work.id) },
                                 blurNsfw = blurNsfw,
+                                showSubtitle = true,
                             )
                         }
                         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -173,6 +246,37 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecommendationSection(
+    works: List<com.asmr.player.domain.WorkItem>,
+    blurNsfw: Boolean,
+    onOpenWork: (Long) -> Unit,
+) {
+    Column {
+        SectionHeader(
+            title = "为你推荐",
+            subtitle = "来自当前资源源的精选作品",
+        )
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(end = 4.dp),
+        ) {
+            lazyRowItems(works, key = { it.id }) { work ->
+                WorkCard(
+                    work = work,
+                    onClick = { onOpenWork(work.id) },
+                    blurNsfw = blurNsfw,
+                    showSubtitle = true,
+                    modifier = Modifier.width(160.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 

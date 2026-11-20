@@ -29,6 +29,10 @@
 *.jks  binary
 *.keystore binary
 
+# asmr_player/app/src/main/assets/bergamot/ 里的 Bergamot 翻译引擎：.wasm 5 MB，
+# 是编译产物二进制，被判成文本做行尾转换就直接加载失败。
+*.wasm binary
+
 # 上游补丁必须保持 LF：make_patch.ps1 生成它、sync_upstream.py 用它比对。
 # core.autocrlf=true 的机器上若不钉住，检出会变 CRLF，git apply 就对不上了。
 *.patch text eol=lf

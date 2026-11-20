@@ -7,6 +7,7 @@ import com.nightread.pixiv.core.NetMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -65,9 +66,16 @@ class Router(
         var error: Throwable? = null
         var attempts = 0
         while (response == null && attempts < 2) {
-            val result = results.receive().also {
-                Logx.i("Router", "首个结果 ${System.currentTimeMillis() - startedAt}ms 成功=${it.isSuccess}")
+            val result = if (attempts == 0) {
+                results.receive()
+            } else {
+                withTimeoutOrNull(FAIL_GRACE) { results.receive() }
             }
+            if (result == null) {
+                Logx.w("Router", "首路失败后等待另一路超时 ${System.currentTimeMillis() - startedAt}ms：${request.url.take(100)}")
+                break
+            }
+            Logx.i("Router", "首个结果 ${System.currentTimeMillis() - startedAt}ms 成功=${result.isSuccess}")
             attempts++
             if (result.isSuccess) {
                 response = result.getOrNull()
@@ -88,6 +96,7 @@ class Router(
         // 直连先发、内置层延迟 120ms 赛跑，谁先成功用谁；这里只给直连一个兜底上限，
         // 不能压到 2.5s —— 弱网下直连本来就慢，压太紧会让"直连先发"变成每次请求都白等一轮。
         const val DIRECT_BUDGET = 10_000L
+        const val FAIL_GRACE = 5_000L
     }
 
     private fun hint(): String =

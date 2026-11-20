@@ -15,7 +15,7 @@ object BaseUrl {
         if (trimmed.isEmpty()) return ""
         val withScheme = when {
             trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
-            else -> "http://$trimmed"
+            else -> "https://$trimmed"
         }
         return if (withScheme.endsWith("/")) withScheme else "$withScheme/"
     }
@@ -31,7 +31,17 @@ object BaseUrl {
         val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         val domain = Regex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$")
         val portOk = uri.port == -1 || uri.port in 1..65535
+        // 明文只留给本机回环：res/xml/network_security_config.xml 里 base 全禁、只放行
+        // 127.0.0.1 / localhost，这里提前拦掉局域网 http://，否则请求会在明文字段上报
+        // CleartextNotPermitted，用户只看到一句难懂的异常。
+        if (scheme == "http" && !isLoopback(host)) return false
         return portOk && (host.matches(ipv4) || host.matches(domain))
+    }
+
+    /** 与 network_security_config.xml 的 domain-config 逐条对齐，多一个都不放。 */
+    private fun isLoopback(host: String): Boolean {
+        val h = host.lowercase()
+        return h == "localhost" || h.startsWith("127.")
     }
 
     fun isUsable(raw: String): Boolean = isValid(raw)
@@ -74,6 +84,7 @@ object NetworkFactory {
         isLenient = true
         coerceInputValues = true
         explicitNulls = false
+        encodeDefaults = true
     }
 
     private val client = OkHttpClient.Builder()

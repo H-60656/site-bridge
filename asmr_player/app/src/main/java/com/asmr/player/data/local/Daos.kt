@@ -125,3 +125,16 @@ interface DownloadDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: DownloadEntity)
 }
+
+@Dao
+interface MetaTranslationDao {
+
+    @Query("SELECT * FROM meta_translations")
+    fun observeAll(): Flow<List<MetaTranslationEntity>>
+
+    @Query("SELECT * FROM meta_translations")
+    suspend fun all(): List<MetaTranslationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<MetaTranslationEntity>)
+}

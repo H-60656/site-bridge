@@ -1,6 +1,8 @@
 package com.asmr.player.data.remote
 
 import retrofit2.http.GET
+import retrofit2.http.Body
+import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -8,6 +10,9 @@ interface AsmrApi {
 
     @GET("api/asmr/works")
     suspend fun works(@Query("page") page: Int = 1): WorkPageDto
+
+    @POST("api/recommender/popular")
+    suspend fun popular(@Body body: PopularRequest): WorkPageDto
 
     @GET("api/asmr/search")
     suspend fun search(

@@ -4,13 +4,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.asmr.player.data.prefs.SettingsStore
 import com.asmr.player.data.repo.AsmrRepository
+import com.asmr.player.data.repo.LibraryRepository
+import com.asmr.player.data.translate.MetadataTranslator
 import com.asmr.player.domain.WorkItem
 import com.asmr.player.domain.friendlyMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -31,6 +36,7 @@ data class SearchUiState(
 
 class SearchViewModel(
     private val repository: AsmrRepository,
+    private val library: LibraryRepository,
     private val settings: SettingsStore,
 ) : ViewModel() {
 
@@ -43,6 +49,15 @@ class SearchViewModel(
 
     private var job: Job? = null
     private var generation = 0
+
+    init {
+        viewModelScope.launch {
+            repository.sourceId.drop(1).distinctUntilChanged().collect {
+                val query = _state.value.submittedQuery
+                if (query.isNotBlank()) search(query, page = 1, replace = true)
+            }
+        }
+    }
 
     private fun tokensOf(query: String): List<String> =
         query.split(' ', '\u3000', ',', '，', '、', '/')
@@ -115,6 +130,14 @@ class SearchViewModel(
                             totalCount = pageData.totalCount,
                             endReached = pageData.items.isEmpty() || distinct.size >= pageData.totalCount,
                         )
+                    }
+                    viewModelScope.launch {
+                        try {
+                            MetadataTranslator.translateVisible(library, settings, filtered)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
                 .onFailure { throwable ->

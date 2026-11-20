@@ -36,10 +36,11 @@ enum class TranslationProvider(val id: String, val label: String) {
     BAIDU("baidu", "百度翻译"),
     GOOGLE("google", "Google Cloud"),
     OPENAI("openai", "OpenAI 兼容"),
+    FIREFOX("firefox", "火狐本地引擎"),
     ;
 
     val free: Boolean
-        get() = this == FREE || this == BING || this == SOGOU || this == YOUDAO || this == MYMEMORY
+        get() = this == FREE || this == BING || this == SOGOU || this == YOUDAO || this == MYMEMORY || this == FIREFOX
 
     companion object {
         fun fromId(id: String?): TranslationProvider =
@@ -61,7 +62,7 @@ data class TranslationConfig(
             TranslationProvider.BING,
             TranslationProvider.SOGOU,
             TranslationProvider.YOUDAO,
-            TranslationProvider.MYMEMORY -> true
+            TranslationProvider.MYMEMORY, TranslationProvider.FIREFOX -> true
 
             TranslationProvider.DEEPL, TranslationProvider.GOOGLE -> apiKey.isNotBlank()
             TranslationProvider.BAIDU -> appId.isNotBlank() && apiKey.isNotBlank()
@@ -77,13 +78,21 @@ data class TranslationConfig(
 
 object OnlineTranslator {
 
+    private enum class TranslationTask {
+        SUBTITLE,
+        METADATA,
+    }
+
     private const val CACHE_LIMIT = 1024
     private const val MAX_DISK_CACHE = 40
     private const val CACHE_RETENTION_MS = 7L * 24 * 3600 * 1000
     private const val MAX_PARALLEL = 2
     private const val MAX_BATCH_UNITS = 4
+    private const val LOCAL_BATCH_CHARS = 480
     private const val MIN_REQUEST_GAP_MS = 600L
     private const val MAX_RETRIES = 2
+    private const val METADATA_BATCH_SIZE = 16
+    private const val METADATA_MAX_CHARS = 1_200
     private const val BING_PAGE = "https://cn.bing.com/Translator"
     private const val BING_TOKEN_TTL_MS = 30L * 60 * 1000
     private const val SOGOU_PAGE = "https://fanyi.sogou.com/text"
@@ -93,6 +102,7 @@ object OnlineTranslator {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
     private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val KANA = Regex("[\\u3040-\\u30ff]")
 
     private val client = NetworkFactory.http.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -121,7 +131,7 @@ object OnlineTranslator {
     suspend fun test(config: TranslationConfig): String {
         require(config.ready) { "翻译服务未配置完整" }
         return withContext(Dispatchers.IO) {
-            translateChunk(listOf("こんにちは、今日も一緒に寝ようね。"), config).firstOrNull().orEmpty()
+            translateChunk(listOf("こんにちは、今日も一緒に寝ようね。"), config, "ja").firstOrNull().orEmpty()
         }
     }
 
@@ -153,23 +163,33 @@ object OnlineTranslator {
         texts: List<String>,
         config: TranslationConfig,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
+        sourceLang: String = "ja",
     ): List<String> {
         require(config.ready) { "翻译服务未配置完整" }
         return withContext(Dispatchers.IO) {
-            val cached = diskMutex.withLock { readDisk(texts, config) }
+            val cached = diskMutex.withLock { readDisk(texts, config, sourceLang) }
             if (cached != null) return@withContext cached
-            val lineUnits = texts.map { splitSentences(it) }
+            val lineUnits = texts.map {
+                val normalized = TranslationText.normalize(it)
+                if (config.provider == TranslationProvider.FIREFOX) {
+                    if (normalized.isBlank()) emptyList() else listOf(normalized)
+                } else {
+                    splitSentences(normalized)
+                }
+            }
             val unique = lineUnits.flatten().filter { isTranslatable(it) }.distinct()
             val translated = mutableMapOf<String, String>()
             unique.forEach { text ->
-                memoryGet(cacheKey(text, config))?.let { translated[text] = it }
+                memoryGet(cacheKey(text, config, sourceLang))
+                    ?.takeIf { !isUntranslated(text, it, sourceLang) }
+                    ?.let { translated[text] = it }
             }
             val missing = unique.filterNot { translated.containsKey(it) }
             onProgress(translated.size, unique.size)
             if (missing.isNotEmpty()) {
                 val cachedCount = translated.size
                 translated.putAll(
-                    translateUnits(missing, config) { done, _ ->
+                    translateUnits(missing, config, sourceLang) { done, _ ->
                         onProgress(cachedCount + done, unique.size)
                     },
                 )
@@ -189,7 +209,95 @@ object OnlineTranslator {
                 }
             }
             if (complete) {
-                diskMutex.withLock { writeDisk(texts, result, config) }
+                diskMutex.withLock { writeDisk(texts, result, config, sourceLang) }
+            }
+            result
+        }
+    }
+
+    suspend fun translateMetadata(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String = "ja",
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+    ): List<String> {
+        require(config.ready) { "翻译服务未配置完整" }
+        return withContext(Dispatchers.IO) {
+            val normalized = texts.map { TranslationText.normalize(it) }
+            val result = normalized.toMutableList()
+            val indexes = normalized.indices.filter { isTranslatable(normalized[it]) }
+            val batches = mutableListOf<MutableList<Int>>()
+            var current = mutableListOf<Int>()
+            var chars = 0
+            indexes.forEach { index ->
+                val length = normalized[index].length
+                if (current.isNotEmpty() &&
+                    (current.size >= METADATA_BATCH_SIZE || chars + length > METADATA_MAX_CHARS)
+                ) {
+                    batches += current
+                    current = mutableListOf()
+                    chars = 0
+                }
+                current += index
+                chars += length
+            }
+            if (current.isNotEmpty()) batches += current
+
+            var done = 0
+            batches.forEach { batch ->
+                val sources = batch.map { normalized[it] }
+                val joined = sources.joinToString("\n")
+                val joinedKey = cacheKey(joined, config, sourceLang)
+                val lines = when {
+                    config.provider == TranslationProvider.FIREFOX -> try {
+                        BergamotEngine.translate(sources, sourceLang)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        AppLog.w("TRANSLATE", "火狐离线翻译失败", error)
+                        emptyList()
+                    }
+                    config.provider == TranslationProvider.OPENAI -> {
+                        val cached = memoryGet(joinedKey)
+                        if (!cached.isNullOrBlank()) {
+                            cached.split('\n').map { it.trim() }
+                        } else {
+                            val values = requestWithRetry(
+                                texts = sources,
+                                config = config,
+                                sourceLang = sourceLang,
+                                task = TranslationTask.METADATA,
+                            )
+                            if (values.size == batch.size) memoryPut(joinedKey, values.joinToString("\n"))
+                            values
+                        }
+                    }
+                    else -> {
+                        val cached = memoryGet(joinedKey)
+                        if (!cached.isNullOrBlank()) {
+                            cached.split('\n').map { it.trim() }
+                        } else {
+                            val response = requestWithRetry(
+                                texts = listOf(joined),
+                                config = config,
+                                sourceLang = sourceLang,
+                                task = TranslationTask.METADATA,
+                            )
+                            val raw = response.firstOrNull().orEmpty()
+                            val split = raw.split('\n').map { it.trim() }
+                            if (split.size == batch.size) memoryPut(joinedKey, raw)
+                            split
+                        }
+                    }
+                }
+                if (lines.size == batch.size) {
+                    batch.forEachIndexed { offset, index ->
+                        val translated = lines.getOrNull(offset).orEmpty()
+                        if (translated.isNotBlank()) result[index] = translated
+                    }
+                }
+                done += batch.size
+                onProgress(done, indexes.size)
             }
             result
         }
@@ -198,20 +306,26 @@ object OnlineTranslator {
     private suspend fun translateUnits(
         texts: List<String>,
         config: TranslationConfig,
+        sourceLang: String,
+        task: TranslationTask = TranslationTask.SUBTITLE,
         onProgress: (Int, Int) -> Unit,
     ): Map<String, String> =
         coroutineScope {
             val done = java.util.concurrent.atomic.AtomicInteger(0)
-            texts.chunked(batchSize(config)).map { batch ->
+            batches(texts, config).map { batch ->
                 async(Dispatchers.IO) {
                     val values = semaphore.withPermit {
-                        val result = requestWithRetry(batch, config)
+                        val result = requestWithRetry(batch, config, sourceLang, task)
                         if (result.size != batch.size) {
                             emptyList()
                         } else {
-                            batch.zip(result).filter { it.second.isNotBlank() }.onEach { (source, target) ->
-                                memoryPut(cacheKey(source, config), target)
-                            }
+                            batch.zip(result)
+                                .filter { (source, target) ->
+                                    target.isNotBlank() && !isUntranslated(source, target, sourceLang)
+                                }
+                                .onEach { (source, target) ->
+                                    memoryPut(cacheKey(source, config, sourceLang), target)
+                                }
                         }
                     }
                     onProgress(done.addAndGet(batch.size), texts.size)
@@ -232,14 +346,21 @@ object OnlineTranslator {
         return waves * perWave + 1_500L
     }
 
-    private suspend fun requestWithRetry(texts: List<String>, config: TranslationConfig): List<String> {
+    private suspend fun requestWithRetry(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+        task: TranslationTask = TranslationTask.SUBTITLE,
+    ): List<String> {
         var error: Throwable? = null
         repeat(MAX_RETRIES) { attempt ->
-            paceRequest()
+            if (config.provider != TranslationProvider.FIREFOX) paceRequest()
             try {
-                val values = translateChunk(texts, config)
-                if (values.size == texts.size && values.all { it.isNotBlank() }) return values
-                error = IllegalStateException("译文数量或内容为空")
+                val values = translateChunk(texts, config, sourceLang, task)
+                if (validTranslation(texts, values, sourceLang)) {
+                    return values
+                }
+                error = IllegalStateException("译文未完成或仍为原文")
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (throwable: Throwable) {
@@ -279,54 +400,102 @@ object OnlineTranslator {
     private fun isTranslatable(text: String): Boolean =
         text.isNotBlank() && text.any { it.isLetterOrDigit() }
 
-    private fun translateChunk(texts: List<String>, config: TranslationConfig): List<String> =
+    private fun validTranslation(texts: List<String>, values: List<String>, sourceLang: String): Boolean =
+        values.size == texts.size &&
+            values.all { it.isNotBlank() } &&
+            values.indices.none { isUntranslated(texts[it], values[it], sourceLang) }
+
+    private fun isUntranslated(source: String, target: String, sourceLang: String): Boolean {
+        val value = target.trim()
+        if (value.isEmpty() || value == source.trim()) return true
+        return sourceLang == "ja" && KANA.containsMatchIn(value)
+    }
+
+    private suspend fun translateChunk(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+        task: TranslationTask = TranslationTask.SUBTITLE,
+    ): List<String> =
         when (config.provider) {
-            TranslationProvider.FREE -> freeTranslate(texts)
-            TranslationProvider.BING -> bing(texts)
-            TranslationProvider.SOGOU -> sogou(texts)
-            TranslationProvider.YOUDAO -> youdao(texts)
-            TranslationProvider.MYMEMORY -> myMemory(texts)
-            TranslationProvider.DEEPL -> deepl(texts, config)
-            TranslationProvider.BAIDU -> baidu(texts, config)
-            TranslationProvider.GOOGLE -> google(texts, config)
-            TranslationProvider.OPENAI -> openAi(texts, config)
+            TranslationProvider.FREE -> freeTranslate(texts, sourceLang)
+            TranslationProvider.BING -> bing(texts, sourceLang)
+            TranslationProvider.SOGOU -> sogou(texts, sourceLang)
+            TranslationProvider.YOUDAO -> youdao(texts, sourceLang)
+            TranslationProvider.MYMEMORY -> myMemory(texts, sourceLang)
+            TranslationProvider.DEEPL -> deepl(texts, config, sourceLang)
+            TranslationProvider.BAIDU -> baidu(texts, config, sourceLang)
+            TranslationProvider.GOOGLE -> google(texts, config, sourceLang)
+            TranslationProvider.OPENAI -> openAi(texts, config, sourceLang, task)
+            TranslationProvider.FIREFOX -> BergamotEngine.translate(texts, sourceLang)
         }
 
-    private fun batchSize(config: TranslationConfig): Int =
-        if (config.provider.free) 1 else MAX_BATCH_UNITS
+    private fun batchSize(config: TranslationConfig): Int = when (config.provider) {
+        TranslationProvider.FIREFOX -> 8
+        else -> if (config.provider.free) 1 else MAX_BATCH_UNITS
+    }
 
-    private fun freeTranslate(texts: List<String>): List<String> {
+    private fun batches(texts: List<String>, config: TranslationConfig): List<List<String>> {
+        if (config.provider != TranslationProvider.FIREFOX) return texts.chunked(batchSize(config))
+        val result = mutableListOf<List<String>>()
+        val current = mutableListOf<String>()
+        var chars = 0
+        val max = batchSize(config)
+        texts.forEach { text ->
+            if (current.isNotEmpty() &&
+                (current.size >= max || chars + text.length > LOCAL_BATCH_CHARS)
+            ) {
+                result += current.toList()
+                current.clear()
+                chars = 0
+            }
+            current += text
+            chars += text.length
+        }
+        if (current.isNotEmpty()) result += current.toList()
+        return result
+    }
+
+    private fun freeTranslate(texts: List<String>, sourceLang: String): List<String> {
         val errors = mutableListOf<String>()
         try {
-            return bing(texts)
+            val values = bing(texts, sourceLang)
+            if (validTranslation(texts, values, sourceLang)) return values
+            errors += "Bing：译文未变化"
         } catch (throwable: Throwable) {
             errors += "Bing：${throwable.message ?: "未知错误"}"
         }
         try {
-            return sogou(texts)
+            val values = sogou(texts, sourceLang)
+            if (validTranslation(texts, values, sourceLang)) return values
+            errors += "搜狗：译文未变化"
         } catch (throwable: Throwable) {
             errors += "搜狗：${throwable.message ?: "未知错误"}"
         }
         try {
-            return youdao(texts)
+            val values = youdao(texts, sourceLang)
+            if (validTranslation(texts, values, sourceLang)) return values
+            errors += "有道：译文未变化"
         } catch (throwable: Throwable) {
             errors += "有道：${throwable.message ?: "未知错误"}"
         }
         try {
-            return myMemory(texts)
+            val values = myMemory(texts, sourceLang)
+            if (validTranslation(texts, values, sourceLang)) return values
+            errors += "MyMemory：译文未变化"
         } catch (throwable: Throwable) {
             errors += "MyMemory：${throwable.message ?: "未知错误"}"
         }
         throw IllegalStateException(errors.joinToString("；"))
     }
 
-    private fun bing(texts: List<String>): List<String> {
+    private fun bing(texts: List<String>, sourceLang: String): List<String> {
         if (texts.size != 1) throw IllegalStateException("Bing 免费接口每次只能翻译一句")
         val access = bingAccess()
         val url = "https://cn.bing.com/ttranslatev3?isVertical=1&&IG=${access.ig}&IID=${access.iid}"
         val form = FormBody.Builder()
             .add("text", texts.first())
-            .add("fromLang", "ja")
+            .add("fromLang", sourceLang)
             .add("to", "zh-Hans")
             .add("tryFetchingGenderDebiasedTranslations", "true")
             .add("key", access.key)
@@ -382,12 +551,12 @@ object OnlineTranslator {
         return access
     }
 
-    private fun sogou(texts: List<String>): List<String> {
+    private fun sogou(texts: List<String>, sourceLang: String): List<String> {
         if (texts.size != 1) throw IllegalStateException("搜狗免费接口每次只能翻译一句")
         val text = texts.first()
-        val sign = md5("ja" + "zh-CHS" + text + SOGOU_SECRET)
+        val sign = md5(sourceLang + "zh-CHS" + text + SOGOU_SECRET)
         val form = FormBody.Builder()
-            .add("from", "ja")
+            .add("from", sourceLang)
             .add("to", "zh-CHS")
             .add("text", text)
             .add("uuid", UUID.randomUUID().toString())
@@ -444,11 +613,11 @@ object OnlineTranslator {
         return cookies
     }
 
-    private fun youdao(texts: List<String>): List<String> {
+    private fun youdao(texts: List<String>, sourceLang: String): List<String> {
         if (texts.size != 1) throw IllegalStateException("有道免费接口每次只能翻译一句")
         val form = FormBody.Builder()
             .add("q", texts.first())
-            .add("from", "ja")
+            .add("from", sourceLang)
             .add("to", "zh-CHS")
             .build()
         val request = Request.Builder()
@@ -467,12 +636,12 @@ object OnlineTranslator {
         return listOf(unescape(translated))
     }
 
-    private fun myMemory(texts: List<String>): List<String> {
+    private fun myMemory(texts: List<String>, sourceLang: String): List<String> {
         if (texts.size != 1) throw IllegalStateException("MyMemory 每次只能翻译一句")
         val text = texts.first()
         val url = "https://api.mymemory.translated.net/get?q=" +
             URLEncoder.encode(text, "UTF-8") +
-            "&langpair=" + URLEncoder.encode("ja|zh-CN", "UTF-8")
+            "&langpair=" + URLEncoder.encode("$sourceLang|zh-CN", "UTF-8")
         val request = Request.Builder().url(url).get().build()
         val json = JSONObject(execute(request))
         if (json.optInt("responseStatus", 200) != 200) {
@@ -490,7 +659,11 @@ object OnlineTranslator {
         return listOf(translated)
     }
 
-    private fun deepl(texts: List<String>, config: TranslationConfig): List<String> {
+    private fun deepl(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+    ): List<String> {
         val official = if (config.apiKey.endsWith(":fx")) {
             "https://api-free.deepl.com/v2/translate"
         } else {
@@ -498,7 +671,7 @@ object OnlineTranslator {
         }
         val endpoint = endpoint(config, "/v2/translate", official)
         val form = FormBody.Builder()
-            .add("source_lang", "JA")
+            .add("source_lang", sourceLang.uppercase())
             .add("target_lang", "ZH")
         texts.forEach { form.add("text", it) }
         val request = Request.Builder()
@@ -511,13 +684,18 @@ object OnlineTranslator {
         return (0 until translations.length()).map { translations.getJSONObject(it).optString("text") }
     }
 
-    private fun baidu(texts: List<String>, config: TranslationConfig): List<String> {
+    private fun baidu(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+    ): List<String> {
         val query = texts.joinToString("\n")
         val salt = System.currentTimeMillis().toString()
         val sign = md5(config.appId + query + salt + config.apiKey)
+        val from = if (sourceLang == "ja") "jp" else sourceLang
         val form = FormBody.Builder()
             .add("q", query)
-            .add("from", "jp")
+            .add("from", from)
             .add("to", "zh")
             .add("appid", config.appId)
             .add("salt", salt)
@@ -541,10 +719,14 @@ object OnlineTranslator {
         throw IllegalStateException("百度翻译返回行数不一致")
     }
 
-    private fun google(texts: List<String>, config: TranslationConfig): List<String> {
+    private fun google(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+    ): List<String> {
         val payload = JSONObject()
             .put("q", JSONArray().apply { texts.forEach { put(it) } })
-            .put("source", "ja")
+            .put("source", sourceLang)
             .put("target", "zh-CN")
             .put("format", "text")
             .toString()
@@ -568,17 +750,23 @@ object OnlineTranslator {
         }
     }
 
-    private fun openAi(texts: List<String>, config: TranslationConfig): List<String> {
+    private fun openAi(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+        task: TranslationTask,
+    ): List<String> {
         val base = config.proxyUrl.ifBlank { config.baseUrl }
         val endpoint = base.trimEnd('/').let {
             if (it.endsWith("/chat/completions")) it else "$it/chat/completions"
         }
         val input = JSONArray().apply { texts.forEach { put(it) } }
+        val sourceLabel = if (sourceLang == "ja") "日文" else "英文"
         val messages = JSONArray()
             .put(
                 JSONObject()
                     .put("role", "system")
-                    .put("content", "你是日译中字幕翻译器。把用户给出的每一行日文译成自然、口语化的简体中文；保持行数一致；只输出 JSON 字符串数组，不要解释。"),
+                    .put("content", openAiInstruction(task, sourceLabel)),
             )
             .put(JSONObject().put("role", "user").put("content", input.toString()))
         val payload = JSONObject()
@@ -610,6 +798,20 @@ object OnlineTranslator {
         return (0 until translations.length()).map { translations.optString(it) }
     }
 
+    private fun openAiInstruction(task: TranslationTask, sourceLabel: String): String = when (task) {
+        TranslationTask.SUBTITLE ->
+            "你在翻译连续字幕。用户输入是 JSON 字符串数组，每一项是一条前后相接的${sourceLabel}字幕；" +
+                "请逐项翻译成自然、口语化的简体中文，输出同长度 JSON 字符串数组。" +
+                "要求：不合并、不拆分、不省略行；保持说话人语气、称呼和语气词；" +
+                "上一行是未说完的句子时按上下文译完整，但不要添加原文没有的信息；专有名词保持统一；" +
+                "只输出 JSON 数组，不要解释。"
+        TranslationTask.METADATA ->
+            "你在翻译 ASMR 作品元数据。用户输入是 JSON 字符串数组，每项可能是作品标题、社团名、标签、声优名或音轨名；" +
+                "请逐项翻译成简体中文，输出同长度 JSON 字符串数组。" +
+                "要求：标题和社团保留专有名词与作品名，标签用简短名词，声优名按中文习惯保留；" +
+                "不合并、不省略行；只输出 JSON 数组，不要解释。"
+    }
+
     private fun endpoint(config: TranslationConfig, path: String, official: String): String {
         val proxy = config.proxyUrl.trim().trimEnd('/')
         if (proxy.isBlank()) return official
@@ -632,16 +834,23 @@ object OnlineTranslator {
         else -> "HTTP $code：${body.take(160)}"
     }
 
-    private fun cacheKey(text: String, config: TranslationConfig): String =
-        "${config.provider.id}|${config.baseUrl}|${config.model}|${config.proxyUrl}|${credentialTag(config)}|$text"
+    private fun cacheKey(text: String, config: TranslationConfig, sourceLang: String): String =
+        "${config.provider.id}|${config.baseUrl}|${config.model}|${config.proxyUrl}|${sourceTag(sourceLang)}${credentialTag(config)}|$text"
 
-    private fun diskKey(texts: List<String>, config: TranslationConfig): String {
-        val payload = "${config.provider.id}|${config.baseUrl}|${config.model}|${config.proxyUrl}|${credentialTag(config)}|" +
+    private fun diskKey(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+    ): String {
+        val payload = "${config.provider.id}|${config.baseUrl}|${config.model}|${config.proxyUrl}|${sourceTag(sourceLang)}${credentialTag(config)}|" +
             JSONArray().apply { texts.forEach { put(it) } }.toString()
         return MessageDigest.getInstance("SHA-1")
             .digest(payload.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
     }
+
+    private fun sourceTag(sourceLang: String): String =
+        if (sourceLang == "ja") "" else "$sourceLang|"
 
     private fun credentialTag(config: TranslationConfig): String =
         md5(config.apiKey + "|" + config.appId).take(12)
@@ -650,8 +859,12 @@ object OnlineTranslator {
         File(AsmrApp.instance.cacheDir, "translation").apply { if (!exists()) mkdirs() }
     }.getOrNull()
 
-    private fun readDisk(texts: List<String>, config: TranslationConfig): List<String>? {
-        val file = cacheDir()?.let { File(it, diskKey(texts, config)) } ?: return null
+    private fun readDisk(
+        texts: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+    ): List<String>? {
+        val file = cacheDir()?.let { File(it, diskKey(texts, config, sourceLang)) } ?: return null
         if (!file.exists()) return null
         if (System.currentTimeMillis() - file.lastModified() > CACHE_RETENTION_MS) {
             file.delete()
@@ -660,15 +873,25 @@ object OnlineTranslator {
         return runCatching {
             val array = JSONArray(file.readText())
             if (array.length() != texts.size) return@runCatching null
-            (0 until array.length()).map { array.optString(it) }
+            val values = (0 until array.length()).map { array.optString(it) }
+            if (values.indices.any { isUntranslated(texts[it], values[it], sourceLang) }) {
+                file.delete()
+                return@runCatching null
+            }
+            values
         }.getOrNull()
     }
 
-    private fun writeDisk(texts: List<String>, translated: List<String>, config: TranslationConfig) {
+    private fun writeDisk(
+        texts: List<String>,
+        translated: List<String>,
+        config: TranslationConfig,
+        sourceLang: String,
+    ) {
         if (translated.size != texts.size) return
         val dir = cacheDir() ?: return
         runCatching {
-            File(dir, diskKey(texts, config)).writeText(
+            File(dir, diskKey(texts, config, sourceLang)).writeText(
                 JSONArray().apply { translated.forEach { put(it) } }.toString(),
             )
             pruneDir(dir)

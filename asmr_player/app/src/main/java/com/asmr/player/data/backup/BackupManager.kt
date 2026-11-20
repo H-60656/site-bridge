@@ -23,15 +23,32 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 
 object BackupManager {
 
     private const val SCHEMA = 3
+    private const val MAX_BACKUP_BYTES = 32L * 1024 * 1024
     private const val MAX_COVER_BYTES = 5L * 1024 * 1024
     private const val MAX_SINGLE_COVER_BYTES = 256L * 1024
+
+    private fun InputStream.readLimited(maxBytes: Long): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0L
+        while (true) {
+            val read = read(buffer)
+            if (read <= 0) break
+            total += read
+            require(total <= maxBytes) { "备份文件超过 ${maxBytes / 1024 / 1024}MB 上限" }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
 
     private inline fun <T> resultOf(block: () -> T): Result<T> = try {
         Result.success(block())
@@ -99,7 +116,7 @@ object BackupManager {
     suspend fun importMerge(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         resultOf {
         val text = context.contentResolver.openInputStream(uri)?.use { stream ->
-            stream.readBytes().toString(Charsets.UTF_8)
+            stream.readLimited(MAX_BACKUP_BYTES).toString(Charsets.UTF_8)
         } ?: throw FileNotFoundException("无法读取备份文件")
         val json = JSONObject(text)
         val schema = json.optInt("schema")

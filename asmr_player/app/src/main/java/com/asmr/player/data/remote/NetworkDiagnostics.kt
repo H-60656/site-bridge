@@ -21,7 +21,7 @@ object NetworkDiagnostics {
         }
         val ok = results.filter { it.second }.map { it.first }
         val bad = results.filterNot { it.second }.map { it.first }
-        val tunnel = if (TunnelGuard.blocked) "冷却中" else "可尝试"
+        val tunnel = if (TunnelGuard.blocked(Upstream.API_HOST)) "冷却中" else "可尝试"
         val text = "节点 ${ok.size}/${results.size} 可连；隧道=$tunnel；可达=${ok.joinToString(",").ifBlank { "无" }}；不可达=${bad.joinToString(",").ifBlank { "无" }}"
         AppLog.w("NET", "诊断 $text")
         text

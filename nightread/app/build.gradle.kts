@@ -21,8 +21,8 @@ android {
         applicationId = "com.nightread.pixiv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 68
-        versionName = "1.0.67"
+        versionCode = 89
+        versionName = "1.0.88"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -43,11 +43,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = if (keystoreProps.isNotEmpty()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             applicationIdSuffix = ".debug"

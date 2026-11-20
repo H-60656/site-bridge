@@ -11,6 +11,8 @@ import com.asmr.player.data.local.storedLocation
 import com.asmr.player.data.local.DownloadState
 import com.asmr.player.data.local.FavoriteEntity
 import com.asmr.player.data.local.HistoryEntity
+import com.asmr.player.data.translate.MetaTranslationKind
+import com.asmr.player.data.translate.metaTranslation
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.data.repo.AsmrRepository
 import com.asmr.player.data.repo.LibraryRepository
@@ -26,6 +28,7 @@ import com.asmr.player.player.PlayerConnection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -51,7 +54,11 @@ class LibraryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadProjects: StateFlow<List<DownloadProject>> = library.downloads
-        .map { list -> list.groupBy { it.workId }.map { (workId, entities) -> DownloadProject.of(workId, entities) } }
+        .map { downloads ->
+            downloads.groupBy { it.workId }.map { (workId, entities) ->
+                DownloadProject.of(workId, entities)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadedBytes: StateFlow<Long> = library.downloadedBytes
@@ -108,18 +115,32 @@ class LibraryViewModel(
                 Uri.fromFile(file)
             }
             val folders = entity.folders.split(" / ").filter { it.isNotBlank() }
+            val translations = library.metaTranslations.first()
+            val displayTitle = translations.metaTranslation(MetaTranslationKind.TRACK_TITLE, entity.trackTitle)
+            val displayWorkTitle = translations.metaTranslation(MetaTranslationKind.WORK_TITLE, entity.workTitle)
             val extras = android.os.Bundle().apply {
                 putLong(PlaybackExtras.KEY_WORK_ID, entity.workId)
                 putString(PlaybackExtras.KEY_COVER_PATH, entity.coverPath)
                 putString(PlaybackExtras.KEY_TRACK_HASH, entity.trackHash)
                 putBoolean(PlaybackExtras.KEY_NSFW, entity.nsfw)
-                if (entity.scriptPath.isNotBlank()) {
-                    val url = if (entity.scriptPath.startsWith("content:")) entity.scriptPath
-                    else "file://${entity.scriptPath}"
+                putString(PlaybackExtras.KEY_SOURCE_WORK_TITLE, entity.workTitle)
+                putString(PlaybackExtras.KEY_SOURCE_TRACK_TITLE, entity.trackTitle)
+                val scripts = buildList {
+                    if (entity.scriptPath.isNotBlank()) {
+                        val url = if (entity.scriptPath.startsWith("content:")) entity.scriptPath
+                        else "file://${entity.scriptPath}"
+                        add(ScriptRef(url, entity.trackTitle, folders))
+                    }
+                    addAll(
+                        ScriptRef.decode(entity.scripts).filter {
+                            it.url.startsWith("http://") || it.url.startsWith("https://")
+                        },
+                    )
+                }
+                if (scripts.isNotEmpty()) {
                     putString(
                         PlaybackExtras.KEY_SCRIPTS,
-                        // 之前 folders 传 emptyList，断点续播写回历史时版本目录会丢。
-                        ScriptRef(url, entity.trackTitle, folders).encode(),
+                        scripts.joinToString("\n") { it.encode() },
                     )
                 }
             }
@@ -129,8 +150,8 @@ class LibraryViewModel(
                 repository.mode.value,
             )
             val metadata = MediaMetadata.Builder()
-                .setTitle(entity.trackTitle)
-                .setArtist(entity.workTitle)
+                .setTitle(displayTitle)
+                .setArtist(displayWorkTitle)
                 // 与 MediaItemFactory 保持一致，缺失会让续播记录的版本目录为空。
                 .setAlbumTitle(entity.folders)
                 // 与 MediaItemFactory 一致：敏感作品不把封面推到通知/锁屏。
@@ -234,7 +255,10 @@ data class DownloadProject(
     val nsfw: Boolean,
 ) {
     companion object {
-        fun of(workId: Long, entries: List<DownloadEntity>): DownloadProject {
+        fun of(
+            workId: Long,
+            entries: List<DownloadEntity>,
+        ): DownloadProject {
             val doneEntries = entries.filter { it.state == DownloadState.DONE }
             return DownloadProject(
                 workId = workId,

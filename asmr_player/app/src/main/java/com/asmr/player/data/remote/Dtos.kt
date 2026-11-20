@@ -69,7 +69,18 @@ data class PaginationDto(
 @Serializable
 data class WorkPageDto(
     val works: List<WorkDto> = emptyList(),
+    val recommended: List<WorkDto> = emptyList(),
     val pagination: PaginationDto = PaginationDto(),
+)
+
+@Serializable
+data class PopularRequest(
+    val keyword: String = " ",
+    val page: Int = 1,
+    val pageSize: Int = 20,
+    val subtitle: Int = 0,
+    val localSubtitledWorks: List<String> = emptyList(),
+    val withPlaylistStatus: List<String> = emptyList(),
 )
 
 @Serializable

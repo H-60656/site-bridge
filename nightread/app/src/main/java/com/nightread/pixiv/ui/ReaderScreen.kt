@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -283,7 +284,11 @@ fun ReaderScreen(
             source = loaded.source
             sourceAt = if (loaded.local) Container.cache.fetchedAt(chapter.id) else System.currentTimeMillis()
             if (!cachedLocally) {
-                Container.download.enqueue(listOf(chapter to index))
+                if (Container.settings.shelfOnRead) {
+                    Container.downloadToShelf(listOf(chapter to index))
+                } else {
+                    Container.download.enqueue(listOf(chapter to index))
+                }
             }
             content = loaded.text
             val it = loaded.text
@@ -496,6 +501,14 @@ fun ReaderScreen(
             runCatching { focusRequester.requestFocus() }
         }
     }
+    fun exitReader() {
+        com.nightread.pixiv.core.Logx.i(
+            "Nav",
+            "退出阅读 novel=$novelId 上一页=${nav.previousBackStackEntry?.destination?.route}",
+        )
+        if (!nav.popBackStack()) nav.navigate("shelf")
+    }
+    BackHandler(enabled = !locked) { exitReader() }
     BackHandler(enabled = locked) { showLockHint("已锁定：点锁图标解锁") }
 
     Box(
@@ -710,7 +723,7 @@ fun ReaderScreen(
                     .padding(top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { nav.popBackStack() }) {
+                IconButton(onClick = { exitReader() }) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = palette.text)
                 }
                 Column(Modifier.weight(1f)) {

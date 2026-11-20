@@ -27,6 +27,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -84,41 +86,48 @@ class DownloadService : Service() {
     }
 
     private suspend fun runQueue() {
-        val library = AsmrApp.instance.library
-        val concurrency = AsmrApp.instance.settings.settings.first().downloadConcurrency.coerceIn(1, 3)
-        coroutineScope {
-            repeat(concurrency) {
-                launch(Dispatchers.IO) {
-                    var idleRounds = 0
-                    while (true) {
-                        val next = nextPending()
-                        if (next == null) {
-                            if (++idleRounds >= 4) break
-                            delay(700)
-                            continue
-                        }
-                        idleRounds = 0
-                        try {
-                            when {
-                                DownloadRuntime.isCancelled(next.trackHash) -> {
-                                    DownloadRuntime.clearState(next.trackHash)
-                                    library.updateDownloadProgress(next.trackHash, DownloadState.CANCELLED, 0L)
-                                }
-                                DownloadRuntime.isPaused(next.trackHash) ->
-                                    library.updateDownloadProgress(next.trackHash, DownloadState.PAUSED, 0L)
-                                else -> downloadOne(next)
+        try {
+            val library = AsmrApp.instance.library
+            val concurrency = AsmrApp.instance.settings.settings.first().downloadConcurrency.coerceIn(1, 3)
+            coroutineScope {
+                repeat(concurrency) {
+                    launch(Dispatchers.IO) {
+                        var idleRounds = 0
+                        while (true) {
+                            val next = nextPending()
+                            if (next == null) {
+                                if (++idleRounds >= 4) break
+                                delay(700)
+                                continue
                             }
-                        } finally {
-                            synchronized(claimed) { claimed.remove(next.trackHash) }
-                            DownloadRuntime.clearState(next.trackHash)
+                            idleRounds = 0
+                            try {
+                                when {
+                                    DownloadRuntime.isCancelled(next.trackHash) -> {
+                                        DownloadRuntime.clearState(next.trackHash)
+                                        library.updateDownloadProgress(next.trackHash, DownloadState.CANCELLED, 0L)
+                                    }
+                                    DownloadRuntime.isPaused(next.trackHash) ->
+                                        library.updateDownloadProgress(next.trackHash, DownloadState.PAUSED, 0L)
+                                    else -> downloadOne(next)
+                                }
+                            } finally {
+                                synchronized(claimed) { claimed.remove(next.trackHash) }
+                                DownloadRuntime.clearState(next.trackHash)
+                            }
                         }
                     }
                 }
             }
-        }
-        withContext(Dispatchers.Main) {
-            ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            AppLog.e("DL", "下载队列异常终止", error)
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main) {
+                ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
         }
     }
 
@@ -193,10 +202,12 @@ class DownloadService : Service() {
     private suspend fun fetchTo(entity: DownloadEntity, url: String, temp: File) {
         val library = AsmrApp.instance.library
         val start = if (temp.exists()) temp.length() else 0L
+        val hentai = url.contains("asmrhentai.net")
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "*/*")
-        if (start > 0) builder.header("Range", "bytes=$start-")
+        if (start > 0 || hentai) builder.header("Range", "bytes=$start-")
+        if (hentai) builder.header("Referer", "https://asmrhentai.net/")
         client.newCall(builder.build()).execute().use { response ->
             // 416 = Range 越过文件末尾。只可能是临时文件其实已完整（上次写文档失败留下了它），
             // 若继续保留下次仍会 416，所以清掉临时文件，让下一次尝试从 0 开始。
@@ -260,7 +271,12 @@ class DownloadService : Service() {
         val fileName = DownloadFiles.fileName(entity.trackHash, entity.trackTitle, audioExtension(temp))
         val document = DownloadStorage.createDocument(this, tree, entity.workId, fileName)
             ?: throw TreePermissionException()
-        val written = writeDocument(entity, document, temp)
+        val written = try {
+            writeDocument(entity, document, temp)
+        } catch (error: Throwable) {
+            DownloadStorage.delete(this, document.toString())
+            throw error
+        }
         val location = DownloadStorage.locationOf(document)
         val displayName = DownloadStorage.displayName(this, location) ?: fileName
         library.finishDownload(entity.trackHash, location, displayName, written)
@@ -319,6 +335,9 @@ class DownloadService : Service() {
         // 此时不能当作"写入 0 字节"处理，只有确实为 0 才失败。
         val written = downloadedPathSize(document)
         if (written == 0L) throw IOException("写入结果为 0 字节")
+        if (written > 0L && written != sourceSize) {
+            throw IOException("落盘校验失败：预期 $sourceSize 字节，实际 $written 字节")
+        }
         temp.delete()
         return if (written > 0L) written else sourceSize
     }

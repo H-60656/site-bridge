@@ -7,6 +7,8 @@ import com.nightread.pixiv.core.Logx
 import com.nightread.pixiv.core.NetMode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 class BackupManager(
     private val context: Context,
@@ -33,7 +35,7 @@ class BackupManager(
     }
 
     fun importFrom(uri: Uri): Result<String> = runCatching {
-        val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        val text = context.contentResolver.openInputStream(uri)?.use { readLimited(it) }
             ?: error("无法读取备份文件")
         val root = JSONObject(text)
         if (root.optString("app") != "nightread-pixiv") error("不是本应用的备份文件")
@@ -46,6 +48,20 @@ class BackupManager(
         root.optJSONObject("settings")?.let { applySettings(it) }
         Logx.i("Backup", "备份导入完成，恢复 $restored 条记录（schema=$schema）")
         "已恢复 $restored 条记录"
+    }
+
+    private fun readLimited(input: InputStream): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > MAX_BACKUP_BYTES) error("备份文件超过 10MB，已中止导入")
+            output.write(buffer, 0, read)
+        }
+        return output.toString(Charsets.UTF_8.name())
     }
 
     private fun listJson(entries: List<HistoryEntry>): JSONArray = JSONArray().apply {
@@ -180,5 +196,6 @@ class BackupManager(
 
     companion object {
         private const val SCHEMA = 1
+        private const val MAX_BACKUP_BYTES = 10 * 1024 * 1024
     }
 }

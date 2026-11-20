@@ -19,9 +19,10 @@ import kotlin.concurrent.thread
 object EchTunnel {
 
     private const val DEFAULT_ECH =
-        "AEX+DQBB8AAgACBQtB3/bF2MkiwRKDn2FbKQD5Xovg4XyRyecJV8EQBgHQAEAAEAAQASY2xvdWRm" +
-            "bGFyZS1lY2guY29tAAA="
-    private const val ECH_MISS_TTL_MS = 5 * 60 * 1000L
+        "AIr+DQBBhwAgACDHW0Uo52WA94A2PEG4WCdKTMZvmvzD9BZoMdJNs7uBWgAEAAEAAQASY2xvdWRm" +
+            "bGFyZS1lY2guY29tAAD+DQBBJwAgACAZ1l4vgxH5KQ2ZGYirnzoqq4Wsbon+cMPxUiWIpGVuRQAE" +
+            "AAEAAQASY2xvdWRmbGFyZS1lY2guY29tAAA="
+    private const val ECH_MISS_TTL_MS = 20 * 1000L
 
     private val probeClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -258,11 +259,11 @@ object EchTunnel {
         }
         if (opened == 0L) {
             val error = EchNative.lastError() ?: "未知"
-            if (error.contains("ECH_REJECTED")) {
+            if (error.contains("ECH_REJECTED") || error.contains("tls handshake")) {
                 echByHost.remove(host)
                 echMissAt.remove(host)
                 markSoftBad(host, ip)
-            } else if (error.startsWith("connect ") || error.startsWith("tls handshake")) {
+            } else if (error.startsWith("connect ")) {
                 markBad(host, ip)
                 SeedProvider.refreshAsync(host, SEED_REFRESH_GAP_MS)
             } else {

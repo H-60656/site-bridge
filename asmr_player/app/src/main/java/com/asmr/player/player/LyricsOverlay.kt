@@ -93,7 +93,11 @@ class LyricsOverlay(
     private var moved = false
 
     init {
-        lyricView.setOnTouchListener { _, event -> handleTouch(event) }
+        lyricView.setOnTouchListener { view, event ->
+            val handled = handleTouch(event)
+            if (handled && event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
+            handled
+        }
     }
 
     private fun requestClose() {

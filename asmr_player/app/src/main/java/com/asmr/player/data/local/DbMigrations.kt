@@ -93,6 +93,21 @@ val MIGRATION_8_9 = Migration(8, 9) { db ->
     db.execSQL("ALTER TABLE favorites ADD COLUMN hall INTEGER NOT NULL DEFAULT 0")
 }
 
+val MIGRATION_9_10 = Migration(9, 10) { db ->
+    db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS `meta_translations` (
+            `kind` TEXT NOT NULL,
+            `source` TEXT NOT NULL,
+            `translated` TEXT NOT NULL,
+            `provider` TEXT NOT NULL,
+            `updatedAt` INTEGER NOT NULL,
+            PRIMARY KEY(`kind`, `source`)
+        )
+        """.trimIndent(),
+    )
+}
+
 val MIGRATION_7_8 = Migration(7, 8) { db ->
     db.execSQL("ALTER TABLE history ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0")
     db.execSQL("ALTER TABLE downloads ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0")

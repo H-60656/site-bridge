@@ -117,6 +117,20 @@ fun TagChip(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? 
 }
 
 @Composable
+fun SubtitleBadge(hasSubtitle: Boolean, modifier: Modifier = Modifier) {
+    Text(
+        text = if (hasSubtitle) "有字幕" else "无字幕",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (hasSubtitle) Coral else TextSecondary,
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x14FFFFFF))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
 fun SectionHeader(
     title: String,
     subtitle: String? = null,

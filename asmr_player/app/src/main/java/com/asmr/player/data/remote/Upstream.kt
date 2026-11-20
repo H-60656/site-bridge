@@ -63,6 +63,21 @@ object Upstream {
         OkHttpClient.Builder()
             .dispatcher(dispatcher())
             .addInterceptor(TunnelGuard.GuardInterceptor())
+            .addInterceptor { chain ->
+                val request = chain.request()
+                if (request.url.host.endsWith("asmrhentai.net")) {
+                    val builder = request.newBuilder().header("Referer", "https://asmrhentai.net/")
+                    if (request.method == "GET" &&
+                        request.url.encodedPath.endsWith(".opus") &&
+                        request.header("Range") == null
+                    ) {
+                        builder.header("Range", "bytes=0-")
+                    }
+                    chain.proceed(builder.build())
+                } else {
+                    chain.proceed(request)
+                }
+            }
             .dns(PinnedDns())
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)

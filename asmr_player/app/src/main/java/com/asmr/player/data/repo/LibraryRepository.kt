@@ -7,8 +7,10 @@ import com.asmr.player.data.local.DownloadState
 import com.asmr.player.data.local.FavoriteEntity
 import com.asmr.player.data.local.FavoriteStatus
 import com.asmr.player.data.local.HistoryEntity
+import com.asmr.player.data.local.MetaTranslationEntity
 import com.asmr.player.data.local.WorkCache
 import com.asmr.player.data.local.storedLocation
+import com.asmr.player.data.translate.MetaTranslationKey
 import com.asmr.player.download.DownloadStorage
 import com.asmr.player.download.OfflineManifest
 import com.asmr.player.domain.AudioOrdering
@@ -18,9 +20,13 @@ import com.asmr.player.domain.WorkDetail
 import com.asmr.player.domain.WorkItem
 import com.asmr.player.AsmrApp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,13 +38,39 @@ class LibraryRepository(private val context: Context) {
     private val favoritesDao = db.favorites()
     private val historyDao = db.history()
     private val downloadsDao = db.downloads()
+    private val metaTranslationsDao = db.metaTranslations()
 
     val favorites: Flow<List<FavoriteEntity>> = favoritesDao.observeAll()
     val favoriteIds: Flow<Set<Long>> = favoritesDao.observeIds().map { it.toSet() }
     val history: Flow<List<HistoryEntity>> = historyDao.observeAll()
     val downloads: Flow<List<DownloadEntity>> = downloadsDao.observeAll()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val metaTranslations: Flow<Map<String, String>> = AsmrApp.instance.settings.settings
+        .map { it.autoTranslateJapanese }
+        .distinctUntilChanged()
+        .flatMapLatest { enabled ->
+            if (!enabled) {
+                flowOf(emptyMap<String, String>())
+            } else {
+                metaTranslationsDao.observeAll().map { list ->
+                    list.associate { MetaTranslationKey.of(it.kind, it.source) to it.translated }
+                }
+            }
+        }
     val downloadedBytes: Flow<Long> = downloadsDao.observeAll().map {
         it.filter { e -> e.state == DownloadState.DONE }.sumOf { e -> e.totalBytes }
+    }
+
+    suspend fun metaTranslationSnapshot(): Map<String, String> {
+        if (!AsmrApp.instance.settings.settings.first().autoTranslateJapanese) return emptyMap()
+        return metaTranslationsDao.all().associate {
+            MetaTranslationKey.of(it.kind, it.source) to it.translated
+        }
+    }
+
+    suspend fun saveMetaTranslations(entries: List<MetaTranslationEntity>) {
+        if (entries.isEmpty()) return
+        metaTranslationsDao.upsertAll(entries)
     }
 
     suspend fun findFavorite(workId: Long): FavoriteEntity? = favoritesDao.find(workId)

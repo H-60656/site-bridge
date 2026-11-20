@@ -4,6 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.asmr.player.data.repo.AsmrRepository
 import com.asmr.player.data.repo.LibraryRepository
+import com.asmr.player.data.prefs.SettingsStore
+import com.asmr.player.data.translate.MetadataTranslator
+import com.asmr.player.data.translate.TranslationLanguage
+import com.asmr.player.data.translate.withMetaTranslations
 import com.asmr.player.domain.AudioOrdering
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.WorkDetail
@@ -29,12 +33,16 @@ data class DetailUiState(
     val favoriteStatus: Int? = null,
     val selectedFolder: String? = null,
     val selectedVersion: String? = null,
+    val translations: Map<String, String> = emptyMap(),
+    val originalTitle: String? = null,
+    val originalLanguage: String? = null,
 )
 
 class DetailViewModel(
     private val workId: Long,
     private val repository: AsmrRepository,
     private val library: LibraryRepository,
+    private val settings: SettingsStore,
     private val downloadManager: DownloadManager,
     private val playbackQueue: PlaybackQueue,
 ) : ViewModel() {
@@ -44,12 +52,27 @@ class DetailViewModel(
 
     private var loadJob: Job? = null
     private var generation = 0
+    private var rawDetail: WorkDetail? = null
+    private var metaTranslations: Map<String, String> = emptyMap()
+
+    private fun display(detail: WorkDetail): WorkDetail = detail.withMetaTranslations(metaTranslations)
 
     val downloadStates: StateFlow<Map<String, Int>> = library.downloads
         .map { list -> list.associate { it.trackHash to it.state } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     init {
+        viewModelScope.launch {
+            library.metaTranslations.collect { translations ->
+                metaTranslations = translations
+                _state.update { it.copy(translations = metaTranslations) }
+                rawDetail?.let { detail ->
+                    _state.update {
+                        it.copy(detail = display(detail), translations = metaTranslations)
+                    }
+                }
+            }
+        }
         load()
     }
 
@@ -65,9 +88,18 @@ class DetailViewModel(
             result
                 .onSuccess { detail ->
                     val status = library.findFavorite(workId)?.status
+                    rawDetail = detail
                     _state.update {
-                        it.copy(loading = false, detail = detail, favoriteStatus = status)
+                        it.copy(
+                            loading = false,
+                            detail = display(detail),
+                            favoriteStatus = status,
+                            translations = metaTranslations,
+                            originalTitle = detail.work.title,
+                            originalLanguage = TranslationLanguage.label(detail.work.title),
+                        )
                     }
+                    translate(detail)
                 }
                 .onFailure { throwable ->
                     val cached = library.offlineDetail(workId)
@@ -77,9 +109,18 @@ class DetailViewModel(
                             "离线详情 work=$workId 轨道=${cached.tracks.size} 原因=${throwable.message}",
                         )
                         val status = library.findFavorite(workId)?.status
+                        rawDetail = cached
                         _state.update {
-                            it.copy(loading = false, detail = cached, favoriteStatus = status)
+                            it.copy(
+                                loading = false,
+                                detail = display(cached),
+                                favoriteStatus = status,
+                                translations = metaTranslations,
+                                originalTitle = cached.work.title,
+                                originalLanguage = TranslationLanguage.label(cached.work.title),
+                            )
                         }
+                        translate(cached)
                     } else {
                         _state.update {
                             it.copy(loading = false, error = throwable.friendlyMessage())
@@ -89,8 +130,14 @@ class DetailViewModel(
         }
     }
 
+    private fun translate(detail: WorkDetail) {
+        viewModelScope.launch {
+            MetadataTranslator.translateDetail(library, settings, detail)
+        }
+    }
+
     fun setFavorite(status: Int?) {
-        val detail = _state.value.detail ?: return
+        val detail = rawDetail ?: return
         viewModelScope.launch {
             if (status == null) {
                 library.removeFavorite(detail.work.id)
@@ -110,7 +157,7 @@ class DetailViewModel(
     }
 
     fun play(track: AudioTrack) {
-        val detail = _state.value.detail ?: return
+        val detail = rawDetail ?: return
         val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, null)
             .filter { it.versionGroup == track.versionGroup }
         val index = tracks.indexOfFirst { it.hash == track.hash }.coerceAtLeast(0)
@@ -118,7 +165,7 @@ class DetailViewModel(
     }
 
     fun playAll() {
-        val detail = _state.value.detail ?: return
+        val detail = rawDetail ?: return
         // 全部播放只沿一个版本组连续播放，避免 WAV 播完接着播 MP3 版本。
         val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, _state.value.selectedVersion)
         val scoped = if (_state.value.selectedVersion == null) AudioOrdering.bestGroup(tracks) else tracks
@@ -132,7 +179,7 @@ class DetailViewModel(
     }
 
     fun download(track: AudioTrack) {
-        val detail = _state.value.detail ?: return
+        val detail = rawDetail ?: return
         downloadManager.enqueue(track.copy(nsfw = detail.work.nsfw), detail.work.coverPath, detail.work)
     }
 
@@ -141,7 +188,7 @@ class DetailViewModel(
     fun queueEnd(track: AudioTrack) = enqueue(track, false)
 
     fun queueAll() {
-        val detail = _state.value.detail ?: return
+        val detail = rawDetail ?: return
         val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, _state.value.selectedVersion)
         val scoped = if (_state.value.selectedVersion == null) AudioOrdering.bestGroup(tracks) else tracks
         if (scoped.isEmpty()) return
@@ -152,7 +199,7 @@ class DetailViewModel(
     }
 
     private fun enqueue(track: AudioTrack, playNext: Boolean) {
-        val detail = _state.value.detail ?: return
+        val detail = rawDetail ?: return
         viewModelScope.launch {
             val item = playbackQueue.buildItem(track, detail.work.coverPath, detail.work.nsfw)
             PlayerConnection.addToQueue(listOf(item), playNext)
@@ -160,13 +207,13 @@ class DetailViewModel(
     }
 
     fun downloadAll() {
-        val detail = _state.value.detail ?: return
+        val detail = rawDetail ?: return
         val tracks = visibleTracks(detail.tracks, _state.value.selectedFolder, _state.value.selectedVersion)
         downloadManager.enqueueAll(tracks, detail.work.coverPath, detail.work)
     }
 
     private fun startPlayback(tracks: List<AudioTrack>, index: Int, startAt: Long? = null) {
-        val detail = _state.value.detail ?: return
+        val detail = rawDetail ?: return
         if (tracks.isEmpty()) return
         viewModelScope.launch {
             val items = playbackQueue.build(tracks, detail.work.coverPath, detail.work.nsfw)

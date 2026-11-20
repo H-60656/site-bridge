@@ -41,13 +41,15 @@ fun HistoryEntry.toNovel(): Novel = Novel(
 
 class HistoryStore(private val db: Db) {
 
-    fun recent(limit: Int = 60): List<HistoryEntry> {
+    fun recent(limit: Int = 60): List<HistoryEntry> = load(limit)
+
+    fun all(): List<HistoryEntry> = load(null)
+
+    private fun load(limit: Int?): List<HistoryEntry> {
         val result = mutableListOf<HistoryEntry>()
-        db.readableDatabase.rawQuery(
-            "SELECT novel_id,title,cover,author,series_id,series_title,chapter_index,total_chapters,progress,updated_at,author_id " +
-                "FROM history ORDER BY updated_at DESC LIMIT $limit",
-            null,
-        ).use { cursor ->
+        val sql = "SELECT novel_id,title,cover,author,series_id,series_title,chapter_index,total_chapters,progress,updated_at,author_id " +
+            "FROM history ORDER BY updated_at DESC" + (limit?.let { " LIMIT $it" } ?: "")
+        db.readableDatabase.rawQuery(sql, null).use { cursor ->
             while (cursor.moveToNext()) {
                 result.add(
                     HistoryEntry(
@@ -407,10 +409,10 @@ class DownloadStore(private val db: Db) {
         it.state == "pending" || it.state == "running" || it.state == "failed"
     }
 
-    fun nextPending(): DownloadEntry? =
+    fun nextPending(exclude: Set<Long> = emptySet()): DownloadEntry? =
         // 只取 pending：把 running 也算进来的话，调用方 setState(running) 之后
         // 下一轮 nextPending() 还会再返回同一行，同一章被重复抓取/归档。
-        all().firstOrNull { it.state == "pending" }
+        all().firstOrNull { it.state == "pending" && it.novelId !in exclude }
 
     fun setState(novelId: Long, state: String, error: String = "") {
         val values = ContentValues().apply {

@@ -15,11 +15,11 @@ import com.asmr.player.ui.screens.settings.SettingsViewModel
 object VmFactory {
 
     fun home(app: AsmrApp): ViewModelProvider.Factory = viewModelFactory {
-        initializer { HomeViewModel(app.asmr) }
+        initializer { HomeViewModel(app.asmr, app.library, app.settings) }
     }
 
     fun search(app: AsmrApp): ViewModelProvider.Factory = viewModelFactory {
-        initializer { SearchViewModel(app.asmr, app.settings) }
+        initializer { SearchViewModel(app.asmr, app.library, app.settings) }
     }
 
     fun detail(app: AsmrApp, workId: Long): ViewModelProvider.Factory = viewModelFactory {
@@ -28,6 +28,7 @@ object VmFactory {
                 workId = workId,
                 repository = app.asmr,
                 library = app.library,
+                settings = app.settings,
                 downloadManager = app.downloads,
                 playbackQueue = PlaybackQueue(app.asmr, app.library),
             )

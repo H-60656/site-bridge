@@ -49,12 +49,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asmr.player.data.local.FavoriteStatus
+import com.asmr.player.data.translate.MetaTranslationKind
+import com.asmr.player.data.translate.metaTranslation
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.WorkDetail
 import com.asmr.player.player.PlayerConnection
 import com.asmr.player.ui.components.CoverImage
 import com.asmr.player.ui.components.ErrorPanel
+import com.asmr.player.ui.components.OriginalLanguageNote
 import com.asmr.player.ui.components.LoadingRow
+import com.asmr.player.ui.components.SubtitleBadge
 import com.asmr.player.ui.components.TagChip
 import com.asmr.player.ui.components.TrackRow
 import com.asmr.player.ui.components.formatCount
@@ -90,6 +94,9 @@ fun DetailScreen(
             )
             detail != null -> DetailContent(
                 detail = detail,
+                translations = state.translations,
+                originalTitle = state.originalTitle,
+                originalLanguage = state.originalLanguage,
                 favoriteStatus = state.favoriteStatus,
                 selectedFolder = state.selectedFolder,
                 selectedVersion = state.selectedVersion,
@@ -132,6 +139,9 @@ fun DetailScreen(
 @Composable
 fun DetailContent(
     detail: WorkDetail,
+    translations: Map<String, String>,
+    originalTitle: String?,
+    originalLanguage: String?,
     favoriteStatus: Int?,
     selectedFolder: String?,
     selectedVersion: String?,
@@ -217,6 +227,10 @@ fun DetailContent(
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                         )
+                        if (originalLanguage != null && originalTitle != null) {
+                            Spacer(Modifier.height(4.dp))
+                            OriginalLanguageNote(source = originalTitle)
+                        }
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (detail.work.releaseDate != null) {
@@ -304,7 +318,9 @@ fun DetailContent(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         detail.work.tags.forEach { tag ->
-                            TagChip(tag) { onTagClick(tag) }
+                            TagChip(translations.metaTranslation(MetaTranslationKind.TAG, tag)) {
+                                onTagClick(tag)
+                            }
                         }
                     }
                 }
@@ -321,7 +337,9 @@ fun DetailContent(
                             color = TextSecondary,
                         )
                         detail.authorNames.forEach { name ->
-                            TagChip(name) { onTagClick(name) }
+                            TagChip(translations.metaTranslation(MetaTranslationKind.AUTHOR, name)) {
+                                onTagClick(name)
+                            }
                         }
                     }
                 }
@@ -335,6 +353,8 @@ fun DetailContent(
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f),
                     )
+                    SubtitleBadge(hasSubtitle = detail.tracks.any { it.scripts.isNotEmpty() })
+                    Spacer(Modifier.width(8.dp))
                     TextButton(onClick = onQueueAll) {
                         Text("加入队列", color = Coral, style = MaterialTheme.typography.labelLarge)
                     }
@@ -381,7 +401,7 @@ fun DetailContent(
                             FilterChip(
                                 selected = selectedFolder == folder,
                                 onClick = { onSelectFolder(folder) },
-                                label = { Text(folder) },
+                                label = { Text(translations.metaTranslation(MetaTranslationKind.FOLDER, folder)) },
                                 colors = filterColors(),
                             )
                         }
@@ -394,6 +414,7 @@ fun DetailContent(
         itemsIndexed(tracks, key = { _, item -> item.hash }) { index, track ->
             TrackRow(
                 track = track,
+                displayTitle = translations.metaTranslation(MetaTranslationKind.TRACK_TITLE, track.title),
                 index = index,
                 isCurrent = currentHash == track.hash,
                 isPlaying = isPlaying,

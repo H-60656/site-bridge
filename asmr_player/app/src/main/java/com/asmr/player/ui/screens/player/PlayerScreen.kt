@@ -253,8 +253,9 @@ fun PlayerScreen(
                     }
                 }
 
-                if (languageRecommendation == null && state.artist.isNotBlank()) {
-                    val key = LanguageVersionAdvisor.searchKey(state.artist)
+                val rawWorkTitle = state.sourceWorkTitle.ifBlank { state.artist }
+                if (languageRecommendation == null && rawWorkTitle.isNotBlank()) {
+                    val key = LanguageVersionAdvisor.searchKey(rawWorkTitle)
                     if (key.length >= 2) {
                         Spacer(Modifier.height(10.dp))
                         Surface(
@@ -436,10 +437,7 @@ fun PlayerScreen(
                 if (floatingLyrics) {
                     val lyricCues = remember(scriptState.text) { ScriptParser.parse(scriptState.text) }
                     val lyric = remember(lyricCues, state.positionMs, subtitleTimingOffset) {
-                        val adjusted = state.positionMs - subtitleTimingOffset
-                        lyricCues.indexOfLast { adjusted >= it.startMs }
-                            .takeIf { it >= 0 }
-                            ?.let { lyricCues[it].text }
+                        SubtitleTimeline.activeCue(lyricCues, state.positionMs, subtitleTimingOffset)?.text
                     }
                     if (!lyric.isNullOrBlank()) {
                         Surface(
@@ -486,7 +484,7 @@ fun PlayerScreen(
                 PlayerPill(
                     text = when {
                         scriptState.translating -> "翻译中"
-                        hasScript -> "字幕"
+                        hasScript -> "有字幕"
                         else -> "无字幕"
                     },
                     icon = Icons.Rounded.ClosedCaption,
@@ -548,6 +546,7 @@ fun PlayerScreen(
             subtitleTimingOffset = subtitleTimingOffset,
             options = scriptOptions,
             onSelectScript = viewModel::selectScript,
+            onRetry = viewModel::retryScript,
             onOffset = { viewModel.adjustSubtitleTimingOffset(it) },
             onSize = { viewModel.adjustSubtitleSize(it) },
             onAlpha = { viewModel.adjustSubtitleAlpha(it) },
@@ -897,6 +896,7 @@ private fun ScriptSheet(
     subtitleTimingOffset: Int,
     options: List<ScriptOption>,
     onSelectScript: (String) -> Unit,
+    onRetry: () -> Unit,
     onOffset: (Int) -> Unit,
     onSize: (Float) -> Unit,
     onAlpha: (Float) -> Unit,
@@ -905,8 +905,9 @@ private fun ScriptSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val cues = remember(state.text) { ScriptParser.parse(state.text) }
     val listState = rememberLazyListState()
-    val adjusted = positionMs - subtitleTimingOffset
-    val current = remember(cues, positionMs, subtitleTimingOffset) { cues.indexOfLast { adjusted >= it.startMs } }
+    val current = remember(cues, positionMs, subtitleTimingOffset) {
+        SubtitleTimeline.activeIndex(cues, positionMs, subtitleTimingOffset)
+    }
 
     LaunchedEffect(current) {
         if (current >= 0) listState.animateScrollToItem(current)
@@ -970,11 +971,15 @@ private fun ScriptSheet(
                 ) {
                     CircularProgressIndicator(color = Coral)
                 }
-                state.error != null -> Text(
-                    text = state.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
+                state.error != null -> Column {
+                    Text(
+                        text = state.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SubtitleChip("重试") { onRetry() }
+                }
                 cues.isNotEmpty() -> LazyColumn(
                     state = listState,
                     modifier = Modifier.height(440.dp),

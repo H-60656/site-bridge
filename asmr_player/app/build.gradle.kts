@@ -15,8 +15,8 @@ android {
         applicationId = "com.asmr.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 102
-        versionName = "3.5.15"
+        versionCode = 128
+        versionName = "3.5.41"
         vectorDrawables.useSupportLibrary = true
         ndk {
             abiFilters += "arm64-v8a"
@@ -102,11 +102,14 @@ dependencies {
     implementation("com.jakewharton.retrofit:retrofit2-kotlinx-serialization-converter:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.github.luben:zstd-jni:1.5.7-4@aar")
     implementation(files("libs/quick-transfer-core-0.2.6.jar"))
 
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

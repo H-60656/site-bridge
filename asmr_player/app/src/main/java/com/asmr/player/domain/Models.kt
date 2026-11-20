@@ -18,6 +18,7 @@ data class WorkItem(
 
 data class WorkPage(
     val items: List<WorkItem>,
+    val recommended: List<WorkItem> = emptyList(),
     val page: Int,
     val totalCount: Int,
 )
@@ -54,6 +55,35 @@ data class ScriptRef(
 
 fun List<ScriptRef>.orderedForPlayback(): List<ScriptRef> =
     sortedWith(compareBy({ it.language.rank }, { it.folders.joinToString("/") }, { it.title }))
+
+private val audioExtensions = setOf("wav", "mp3", "m4a", "flac", "ogg", "opus", "aac")
+
+fun scriptTitleKey(title: String): String {
+    var key = title.substringBeforeLast('.').substringBefore('：').substringBefore(':').trim()
+    if (key.substringAfterLast('.', "").lowercase() in audioExtensions) {
+        key = key.substringBeforeLast('.').trim()
+    }
+    return key
+}
+
+fun List<ScriptRef>.forAlbum(album: String): List<ScriptRef> {
+    val folder = album.takeUnless { it == "默认" }.orEmpty().trim()
+    if (folder.isBlank()) return this
+    val exact = filter { it.folders.joinToString(" / ").trim() == folder }
+    return exact.ifEmpty { this }
+}
+
+fun List<ScriptRef>.forTrack(album: String, trackTitle: String): List<ScriptRef> {
+    val inAlbum = forAlbum(album)
+    if (inAlbum.isEmpty() || trackTitle.isBlank()) return inAlbum
+    val key = scriptTitleKey(trackTitle)
+    val matched = inAlbum.filter { scriptTitleKey(it.title) == key }
+    if (matched.isNotEmpty()) return matched
+    if (inAlbum.size == 1) return inAlbum
+    if (inAlbum.all { it.title.startsWith("AI ") && it.title.contains("字幕") }) return inAlbum
+    if (inAlbum.size < size) return filter { scriptTitleKey(it.title) == key }
+    return emptyList()
+}
 
 data class AudioTrack(
     val hash: String,

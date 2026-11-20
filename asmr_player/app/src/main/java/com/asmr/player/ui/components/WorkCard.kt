@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.asmr.player.data.translate.MetaTranslationKind
 import com.asmr.player.domain.WorkItem
 import com.asmr.player.ui.theme.Coral
 import com.asmr.player.ui.theme.TextSecondary
@@ -31,8 +32,12 @@ fun WorkCard(
     work: WorkItem,
     onClick: () -> Unit,
     blurNsfw: Boolean,
+    showSubtitle: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val translations = LocalMetaTranslations.current
+    val displayTitle = translations.translatedMeta(MetaTranslationKind.WORK_TITLE, work.title)
+    val displayCircle = translations.translatedMeta(MetaTranslationKind.CIRCLE, work.circleName)
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -73,10 +78,18 @@ fun WorkCard(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
+            if (showSubtitle) {
+                SubtitleBadge(
+                    hasSubtitle = work.hasSubtitle,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = work.title,
+            text = displayTitle,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onBackground,
@@ -84,10 +97,14 @@ fun WorkCard(
             overflow = TextOverflow.Ellipsis,
             lineHeight = MaterialTheme.typography.titleMedium.lineHeight,
         )
+        if (displayTitle != work.title) {
+            Spacer(Modifier.height(2.dp))
+            OriginalLanguageNote(source = work.title)
+        }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = work.circleName,
+                text = displayCircle,
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
                 maxLines = 1,

@@ -1,3 +1,72 @@
+## v3.5.27
+
+- 详情页不再依赖下载状态：未下载作品在打开详情时也会读取已持久化的元数据译文并触发翻译
+- 详情页仅翻译实际展示字段：作品标题、社团、标签、声优、音轨名、文件夹名；译文写入本地元数据翻译表
+- 多字段批量翻译：一次请求最多合并 16 条短文本，免费接口调用次数从“每字段一次”降为“每 16 条一次”，同时提高单轮翻译量
+- 批量结果按换行严格对齐；行数不一致时保留原文，避免译文错位
+
+## v3.5.26
+
+- 首页推荐覆盖 ASMR.one：调用官方 `/api/recommender/popular` 的 POST 接口，兼容直连与备用接口两条链路
+- ASMR Hentai 继续按本地收藏编号获取站点推荐，无收藏时使用站点随机作品兜底
+- 推荐结果与下方全部作品去重；敏感过滤与有字幕标识沿用现有卡片逻辑
+
+## v3.5.25
+
+- 首页新增“为你推荐”横向区块，优先使用 ASMR Hentai 的推荐列表；无收藏时使用站点随机作品补齐
+- 首页推荐按收藏编号向站点 `/Core/Discover` 的 `d` 参数提交，站点返回“基于收藏”的推荐；推荐作品与下方全部作品自动去重
+- 推荐区域继续沿用作品卡片的有字幕标识、敏感内容模糊与点击详情行为
+
+## v3.5.24
+
+- 新增 `ASMR Hentai` 资源源，直连 `newapi.asmrhentai.net` 的 Discover/Search/Info/Transcript 接口
+- 设置页“数据来源”支持 ASMR.one 与 ASMR Hentai 切换，首页、搜索、详情、下载按当前来源读取
+- 适配 asmrhentai 的递归音轨分组、`.opus` 音轨与 AI 字幕时间轴；字幕按轨合成 VTT，复用现有翻译链路
+- 音轨播放与下载补上站点要求的 `Referer` 与 Range 请求；下载文件扩展名按来源使用 `.opus`
+
+## v3.5.23
+
+- 首页作品卡片新增“有字幕/无字幕”标识，直接使用上游 `WorkItem.hasSubtitle`，不额外发起网络请求
+- 标识放在封面右上角，与左上角语言版本标签、右下角时长错开；搜索结果页保持原样
+
+## v3.5.22
+
+- 字幕候选同时保留 `mediaStreamUrl` 与 `mediaDownloadUrl`，单一 `api.asmr.one` 地址返回 504 时自动尝试备用媒体地址
+- 延续 v3.5.21 的隧道冷却等待、退避重试和播放页重试入口
+
+## v3.5.21
+
+- 修复隧道冷却期间字幕请求直接失败：字幕请求会等待 `TunnelGuard` 冷却结束，并按退避重试，避免整批字幕撞在 20 秒暂停窗口
+- 字幕请求统一记录主机、尝试次数与错误；非 2xx 不再静默丢弃，便于后续日志定位
+- 播放页字幕加载失败时新增“重试”入口，网络恢复后无需切歌即可重新加载
+- 下载作品播放时保留本地字幕优先，同时附带上游字幕候选作为本地文件不可读时的在线兜底
+
+## v3.5.20
+
+- 详情页音轨列表新增“有字幕/无字幕”标识，作品音轨区标题旁同步显示整体字幕状态
+- 下载库作品摘要显式显示“字幕 N 条”或“无字幕”，下载任务行新增逐条字幕标识
+- 播放页字幕入口状态由“字幕”改为“有字幕”，与“无字幕”形成明确对照
+
+## v3.5.19
+
+- 修复非下载作品复用同源译文：详情页只有在作品存在 `DONE` 下载时才应用标题/社团/标签/作者/音轨译文
+- 修复下载项目与任务行的翻译边界：项目仅在包含 `DONE` 条目时翻译标题，任务行仅在该行 `DONE` 时显示译名
+- 语言版本推荐与“搜索其他语言版本”改用原始作品标题，避免用中文译文搜索上游
+- 关闭在线翻译开关后，界面与播放立即恢复原文显示；重新开启复用已持久化译文，不重复消耗额度
+- 翻译候选按作品成对纳入作品标题与音轨名，`WorkCache.title` 纳入标题源；日志增加限流跳过计数，识别半角假名
+
+## v3.5.18
+
+- 新增离线元数据翻译：仅对 `DONE` 下载作品的标题、音轨名、社团、标签和作者翻译为简体中文，结果写入 Room `meta_translations` 表持久化
+- 元数据翻译按 `kind + source` 去重，每轮最多 40 条，失败保留原文并在下次启动继续补齐；繁体中文在本地转简体，不消耗在线额度
+- 下载库、收藏、历史、详情页、播放页与通知/锁屏显示已翻译标题；播放历史仍记录原文，避免翻译结果覆盖原始元数据
+- 在线翻译器支持指定源语言（日文/英文），避免英文标题被硬编码按日文翻译；原日文字幕缓存键保持兼容
+
+## v3.5.17
+
+- 播放页字幕选择改为先用元数据选出单版本，只抓取并翻译该版本，失败时按语言优先级顺序回退
+- 翻译结果缓存改为按字幕内容复用，同一字幕内容不再重复翻译
+
 ## v3.5.15
 
 - 翻译期间按字幕句数、免费源并发数和请求间隔估算剩余时间，并随实际进度更新
@@ -462,7 +531,9 @@ Repository → OkHttp / ExoPlayer / Coil
 - **所有资源同一条链路**：接口 JSON、封面、音频、离线下载都改写成 `127.0.0.1` 的隧道地址，
   Range 请求由 JNI 透传给上游，ExoPlayer 拖动进度、Coil 取图都不受影响。
 - **兜底**：native 库加载失败或隧道未就绪时，`EchTunnel.wrap()` 原样返回上游 URL，退回普通直连；
-  仍不通时再走「设置 → 备用接口地址」里的自建 asmr-api。
+  仍不通时再走「设置 → 备用接口地址」里的自建 asmr-api。备用接口只接受 **https://**
+  （`res/xml/network_security_config.xml` 默认全禁明文，只放行 `127.0.0.1` / `localhost`），
+  填局域网 `http://192.168.x.x:8765` 会被 `BaseUrl.isValid` 当场拒绝并提示换 https。
 
 接口端点（与原 Python 服务等价）：
 
@@ -489,6 +560,14 @@ Repository → OkHttp / ExoPlayer / Coil
    请用 `adb logcat -s AsmrEch` 抓 native 日志反馈。
 5. **WAV 音轨体积大**：单轨常见 300–900 MB，建议先下载再听。
 6. **内容分级**：提供 NSFW 封面模糊开关，未做年龄门槛。
+7. **离线翻译的模型是运行时下载的**：`assets/bergamot/` 里只有 WASM 引擎与 `registry.json`，
+   ja→en / en→zh 两对模型首次启用时才从 `firefox-settings-attachments.cdn.mozilla.net` 拉取
+   （六个 `.zst`，压缩合计约 69 MB，解压后约 102 MB），落到 `filesDir/bergamot/models` 并按
+   `BergamotEngine.kt` 里逐一写死的 size / bytes / sha256 校验；因此「离线」指的是不走翻译
+   API，不是首次可用前不需要网络。
+8. **明文只留本机回环**：`res/xml/network_security_config.xml` 是 base 全禁 + 仅放行
+   `127.0.0.1` / `localhost`，`AndroidManifest.xml` 里 `usesCleartextTraffic="false"`。
+   备用接口必须是 `https://`，局域网纯 HTTP 自建服务不支持。
 
 ---
 
@@ -528,13 +607,15 @@ cp -r include <项目>/app/src/main/cpp/boringssl/
 
 ```
 AsmrPlayer/
+├── app/src/main/assets/bergamot/   # Bergamot 离线翻译引擎（WASM + JS，随包 5.2 MB）
 ├── app/src/main/java/com/asmr/player/
 │   ├── AsmrApp.kt                 # Application：DataStore / Room / 仓库 / Coil ImageLoader
 │   ├── MainActivity.kt            # 启动页、沉浸式状态栏、通知权限
 │   ├── data/
 │   │   ├── remote/                # 内置接口层（见上）
 │   │   ├── prefs/SettingsStore.kt # DataStore：备用接口地址、模糊开关、倍速、循环模式
-│   │   ├── local/                 # Room：收藏 / 历史 / 下载
+│   │   ├── local/                 # Room：收藏 / 历史 / 下载 / 元数据译文
+│   │   ├── translate/             # 在线翻译 + BergamotEngine 离线引擎
 │   │   └── repo/                  # AsmrRepository（直连+备用） / LibraryRepository
 │   ├── domain/                    # WorkItem / AudioTrack / WorkDetail / 错误文案
 │   ├── player/                    # PlaybackService、MediaController 封装、睡眠定时、队列

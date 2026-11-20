@@ -1,20 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  明文流量策略：
-  - base 允许明文：ECH 隧道是 http://127.0.0.1:<port> 的本机回环，
-    用户也可能把备用接口配成局域网 http://192.168.x.x:8765，这两类都必须放行。
-  - 对上游域名显式禁止明文，防止有人把 baseUrl 填成 http://api.asmr.one 之类的地址时
-    请求裸奔（上游本身只有 HTTPS + ECH 通道）。
--->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <!--
+      明文流量策略（默认全禁，只放开本机回环）：
+      - ECH 隧道是 http://127.0.0.1:<port> 的本机回环，必须放行。
+      - 设置页的「备用接口地址」只接受 https:// 或本机回环；填局域网 http://192.168.x.x:8765
+        会被这里拦下（Android 直接抛 CleartextNotPermitted）。这是刻意的：备用接口走的是
+        明文用户口令/令牌面，不再往上放宽。真要本机自建服务，用 https 或走 127.0.0.1 反代。
+    -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
-    <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="true">asmr.one</domain>
-        <domain includeSubdomains="true">kiko-play-niptan.one</domain>
-        <domain includeSubdomains="true">cloudflare-ech.com</domain>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
     </domain-config>
 </network-security-config>

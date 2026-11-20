@@ -4,6 +4,7 @@ import com.nightread.pixiv.core.Logx
 import com.nightread.pixiv.net.Novel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,10 +36,13 @@ class DownloadManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val state = MutableStateFlow(Progress())
     private var job: Job? = null
+    @Volatile private var paused = false
+    @Volatile private var generation = 0
 
     val progress: StateFlow<Progress> = state
 
     fun enqueue(chapters: List<Pair<Novel, Int>>) {
+        cancelled.removeAll(chapters.map { it.first.id }.toSet())
         chapters.forEach { (novel, index) ->
             meta.save(novel)
             if (downloads.contains(novel.id)) {
@@ -113,16 +117,24 @@ class DownloadManager(
         start()
     }
 
-    fun cancelPending() {
-        downloads.queue().filter { it.state == "pending" || it.state == "running" }.forEach {
-            downloads.remove(it.novelId)
-        }
-        state.value = state.value.copy(running = false)
+    fun pause() {
+        paused = true
+        generation++
+        job?.cancel()
+        job = null
+        downloads.queue().filter { it.state == "running" }.forEach { downloads.setState(it.novelId, "pending") }
+        state.value = state.value.copy(running = false, current = "")
+    }
+
+    fun resume() {
+        paused = false
+        start()
     }
 
     fun start() {
         // start() 从 UI 的 5 处以上调用，check-then-act 没有互斥就会起两条 work() 循环，
         // 同一章被并发抓两次、归档两次（SAF 那侧还会写出重名目录）。
+        if (paused) return
         synchronized(lock) {
             if (job?.isActive == true) return
             // 进程被杀后留下的 running 行没人认领，先把它们放回 pending 再统计。
@@ -130,11 +142,13 @@ class DownloadManager(
                 .filter { it.state == "running" }
                 .forEach { downloads.setState(it.novelId, "pending") }
             if (downloads.queue().none { it.state == "pending" }) return
-            job = scope.launch { work() }
+            val gen = generation
+            job = scope.launch { work(gen) }
         }
     }
 
     private val lock = Any()
+    private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     private suspend fun fetchImage(url: String): ByteArray? = runCatching {
         // 原来是 runBlocking：在 suspend 的下载路径里阻塞 IO 线程最多 25 秒，
@@ -152,13 +166,27 @@ class DownloadManager(
         }
     }.getOrNull()?.takeIf { it.code in 200..299 }?.body
 
-    private suspend fun work() {
+    private suspend fun work(gen: Int) {
         val total = downloads.queue().count { it.state == "pending" } + downloads.queue().count { it.state == "running" }
         var finished = 0
         var failed = 0
+        val retryAt = HashMap<Long, Long>()
         state.value = Progress(running = true, total = total)
         while (true) {
-            val task = downloads.nextPending() ?: break
+            if (paused || gen != generation) break
+            val now = System.currentTimeMillis()
+            val due = retryAt.filterValues { it <= now }.keys
+            due.forEach(retryAt::remove)
+            val task = downloads.nextPending(retryAt.keys)
+            if (task == null) {
+                val next = retryAt.values.minOrNull() ?: break
+                delay((next - now).coerceIn(200L, 1500L))
+                continue
+            }
+            if (task.novelId in cancelled) {
+                cancelled.remove(task.novelId)
+                continue
+            }
             downloads.setState(task.novelId, "running")
             state.value = state.value.copy(current = task.title, running = true)
             val result = runCatching {
@@ -176,32 +204,59 @@ class DownloadManager(
                     archive.mirror(task, content)
                 }
             }
+            if (paused || gen != generation || result.exceptionOrNull() is kotlinx.coroutines.CancellationException) {
+                downloads.setState(task.novelId, "pending")
+                break
+            }
+            if (task.novelId in cancelled) {
+                runCatching { archive.remove(task) }
+                text.remove(task.novelId)
+                downloads.remove(task.novelId)
+                cancelled.remove(task.novelId)
+                continue
+            }
             if (result.isSuccess) {
                 downloads.setState(task.novelId, "done")
                 finished++
             } else {
                 val attempts = downloads.bumpAttempts(task.novelId)
                 val message = result.exceptionOrNull()?.message ?: "未知错误"
-                if (attempts >= 3) {
+                if (attempts >= 5) {
                     downloads.setState(task.novelId, "failed", message)
                     failed++
                     Logx.w("Download", "缓存失败 ${task.novelId}：$message")
                 } else {
                     downloads.setState(task.novelId, "pending", message)
+                    retryAt[task.novelId] = System.currentTimeMillis() + minOf(1500L * attempts, 8000L)
                 }
             }
             state.value = state.value.copy(finished = finished, failed = failed)
         }
-        state.value = Progress(running = false, total = total, finished = finished, failed = failed)
+        if (!paused && gen == generation) {
+            state.value = Progress(running = false, total = total, finished = finished, failed = failed)
+        }
     }
 
     fun delete(novelId: Long) {
+        cancelled.add(novelId)
         downloads.all().firstOrNull { it.novelId == novelId }?.let(archive::remove)
         text.remove(novelId)
         meta.remove(novelId)
         downloads.remove(novelId)
         db.writableDatabase.delete("offline_images", "novel_id=?", arrayOf(novelId.toString()))
         images.cleanup(remainingRefs())
+    }
+
+    fun forget(novelId: Long) {
+        downloads.remove(novelId)
+    }
+
+    fun forgetAll(entries: List<DownloadEntry>) {
+        entries.forEach { downloads.remove(it.novelId) }
+    }
+
+    fun clearRecords() {
+        downloads.clear()
     }
 
     fun deleteSeries(seriesId: Long) {

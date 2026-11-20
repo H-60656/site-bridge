@@ -25,6 +25,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,12 +45,14 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.asmr.player.AsmrApp
 import com.asmr.player.data.prefs.AppSettings
+import com.asmr.player.data.translate.TranslationProvider
 import com.asmr.player.data.remote.BaseUrl
 import com.asmr.player.data.remote.SourceMode
 import com.asmr.player.player.PlayerConnection
 import com.asmr.player.ui.LocalApp
 import com.asmr.player.ui.VmFactory
 import com.asmr.player.ui.components.LocalCoverResolver
+import com.asmr.player.ui.components.LocalMetaTranslations
 import com.asmr.player.ui.components.resolveCoverWithCache
 import com.asmr.player.ui.components.MiniPlayer
 import com.asmr.player.ui.screens.detail.DetailScreen
@@ -87,15 +90,23 @@ fun AppRoot(app: AsmrApp) {
     val route = backStackEntry?.destination?.route
     val scope = rememberCoroutineScope()
     val mode by app.asmr.mode.collectAsStateWithLifecycle(initialValue = SourceMode.DIRECT)
+    val metaTranslations by app.library.metaTranslations.collectAsStateWithLifecycle(initialValue = emptyMap())
     val baseUrl = BaseUrl.normalize(settings.baseUrl)
     val context = LocalContext.current
     val resolveCover = remember(mode, baseUrl, context) {
         { path: String? -> resolveCoverWithCache(context, path, baseUrl, mode) }
     }
 
+    LaunchedEffect(settings.translationProvider) {
+        if (settings.translationProvider == TranslationProvider.FIREFOX.id && !settings.autoTranslateJapanese) {
+            app.settings.setAutoTranslateJapanese(true)
+        }
+    }
+
     CompositionLocalProvider(
         LocalApp provides app,
         LocalCoverResolver provides resolveCover,
+        LocalMetaTranslations provides metaTranslations,
     ) {
         Scaffold(
                 containerColor = Ink,

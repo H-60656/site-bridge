@@ -7,6 +7,7 @@ import com.asmr.player.data.local.storedLocation
 import com.asmr.player.data.local.DownloadState
 import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.domain.AudioTrack
+import com.asmr.player.domain.forTrack
 import com.asmr.player.domain.WorkItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,7 +139,12 @@ class DownloadManager(
         }
         if (shared.isEmpty()) return tracks
         return tracks.map { track ->
-            if (track.scripts.isEmpty()) track.copy(scripts = shared) else track
+            if (track.scripts.isEmpty()) {
+                val matched = shared.forTrack(track.folders.joinToString(" / "), track.title)
+                if (matched.isNotEmpty()) track.copy(scripts = matched) else track
+            } else {
+                track
+            }
         }
     }
 
@@ -158,9 +164,10 @@ class DownloadManager(
             if (existing.state == DownloadState.RUNNING || existing.state == DownloadState.QUEUED) return null
         }
         adoptLocalRow(track)?.let { return null }
+        val extension = if (track.streamUrl.contains("asmrhentai.net")) "opus" else "wav"
         val target = File(
             DownloadFiles.directory(context, track.workId),
-            DownloadFiles.fileName(track.hash, track.title, "wav"),
+            DownloadFiles.fileName(track.hash, track.title, extension),
         )
         DownloadRuntime.clearState(track.hash)
         return DownloadEntity(

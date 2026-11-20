@@ -256,7 +256,7 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
                                     if (bookmarked) {
                                         Container.appScope.launch {
                                             val chapters = runCatching { Container.repository.chaptersFor(novel) }.getOrDefault(listOf(novel))
-                                            Container.download.enqueue(chapters.mapIndexed { i, item -> item to i })
+                                            Container.downloadToShelf(chapters.mapIndexed { i, item -> item to i })
                                         }
                                     }
                                 }.onFailure { busyText = friendlyMessage(it) }
@@ -313,8 +313,12 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
                                 busyText = "请先在设置里登录 Pixiv"
                             } else {
                                 val chapters = if (series?.novels?.isNullOrEmpty() == false) series!!.novels else listOf(novel)
-                                Container.download.enqueue(chapters.mapIndexed { index, chapter -> chapter to index })
-                                busyText = "已加入下载队列（${chapters.size} 章），可退出此页继续"
+                                Container.appScope.launch {
+                                    Container.downloadToShelf(chapters.mapIndexed { index, chapter -> chapter to index })
+                                    withContext(Dispatchers.Main.immediate) {
+                                        busyText = "已加入书架并下载（${chapters.size} 章），可退出此页继续"
+                                    }
+                                }
                             }
                         },
                     ) {
@@ -373,10 +377,12 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
                             busyText = "该系列 ${downloadable.size} 章都已缓存"
                             return@OutlinedButton
                         }
-                        Container.download.enqueue(
-                            downloadable.mapIndexed { index, chapter -> chapter to index },
-                        )
-                        busyText = "已加入下载队列：${downloadable.size} 章，可退出本页继续"
+                        Container.appScope.launch {
+                            Container.downloadToShelf(downloadable.mapIndexed { index, chapter -> chapter to index })
+                            withContext(Dispatchers.Main.immediate) {
+                                busyText = "已加入书架并下载：${downloadable.size} 章，可退出本页继续"
+                            }
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -426,8 +432,8 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
                                 busyText = "该作者的作品没有可下载章节"
                                 return@launch
                             }
-                            Container.download.enqueue(queue)
-                            busyText = "已加入下载队列：${works.size} 部 / ${queue.size} 章，可在下载页按作者管理"
+                            Container.downloadToShelf(queue)
+                            busyText = "已加入书架并下载：${works.size} 部 / ${queue.size} 章，可在下载页按作者管理"
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),

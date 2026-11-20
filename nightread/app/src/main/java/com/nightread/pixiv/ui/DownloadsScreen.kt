@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -39,6 +40,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.navigation.NavHostController
@@ -62,7 +65,11 @@ private data class DownloadGroup(
 ) {
     val pending: Int get() = entries.count { it.state == "pending" || it.state == "running" }
     val failed: Int get() = entries.count { it.state == "failed" }
-    val readable: Int get() = entries.count { it.state == "done" && Container.readable(it.novelId) }
+
+    fun readableCount(ids: Set<Long>): Int = entries.count { it.state == "done" && it.novelId in ids }
+
+    fun problemCount(ids: Set<Long>): Int =
+        entries.count { it.state == "failed" || (it.state == "done" && it.novelId !in ids) }
 }
 
 private fun groupDownloads(all: List<DownloadEntry>): List<DownloadGroup> =
@@ -106,16 +113,40 @@ fun DownloadsScreen(nav: NavHostController) {
     val expanded = remember { mutableStateMapOf<Long, Boolean>() }
     var showClearAll by remember { mutableStateOf(false) }
     var confirmSeries by remember { mutableStateOf<DownloadGroup?>(null) }
-    var byAuthor by remember { mutableStateOf(false) }
     var confirmChapter by remember { mutableStateOf<DownloadEntry?>(null) }
     var actionMsg by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
     fun refresh() {
-        all = Container.downloads.all()
+        scope.launch {
+            val rows = withContext(Dispatchers.IO) { Container.downloads.all() }
+            all = rows
+        }
     }
 
-    LaunchedEffect(queue) { refresh() }
+    LaunchedEffect(Unit) {
+        PageStateStack.pop("downloads")?.let { saved ->
+            runCatching { listState.scrollToItem(saved.index.coerceAtLeast(0), saved.offset.coerceAtLeast(0)) }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            PageStateStack.push(
+                PageState(
+                    key = "downloads",
+                    index = listState.firstVisibleItemIndex,
+                    offset = listState.firstVisibleItemScrollOffset,
+                ),
+            )
+        }
+    }
+
+    LaunchedEffect(queue) {
+        delay(300)
+        refresh()
+    }
 
     LaunchedEffect(Unit) {
         val missing = withContext(Dispatchers.IO) { Container.download.flagMissing() }
@@ -125,18 +156,22 @@ fun DownloadsScreen(nav: NavHostController) {
         }
     }
 
-    val groups = remember(all, byAuthor) { if (byAuthor) groupByAuthor(all) else groupDownloads(all) }
+    val groups = remember(all) { groupByAuthor(all) }
     // sizeBytes() 会递归遍历整棵缓存树：不能放在组合里（主线程 IO），
     // 也不能每次下载队列状态翻转就重算。
     var textBytes by remember { mutableLongStateOf(0L) }
     var imageBytes by remember { mutableLongStateOf(0L) }
+    var readableIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     LaunchedEffect(all, queue.running) {
         withContext(Dispatchers.IO) {
             val text = Container.cache.sizeBytes()
             val images = Container.images.sizeBytes()
+            val available = Container.readableIds()
+            val readable = all.filter { it.state == "done" && it.novelId in available }.map { it.novelId }.toSet()
             withContext(Dispatchers.Main) {
                 textBytes = text
                 imageBytes = images
+                readableIds = readable
             }
         }
     }
@@ -148,7 +183,7 @@ fun DownloadsScreen(nav: NavHostController) {
                 Column {
                     Text("下载与离线", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "${groups.size} 个${if (byAuthor) "作者" else "条目"} · 完成 $doneCount 章 · 正文 ${"%.1f".format(textBytes / 1024f / 1024f)} MB" +
+                        "${groups.size} 位作者 · 完成 $doneCount 章 · 正文 ${"%.1f".format(textBytes / 1024f / 1024f)} MB" +
                             " · 插图 ${"%.1f".format(imageBytes / 1024f / 1024f)} MB",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -179,10 +214,7 @@ fun DownloadsScreen(nav: NavHostController) {
                                 refresh()
                             }
                         }
-                    }) { Text("更新") }
-                    TextButton(onClick = { byAuthor = !byAuthor }) {
-                        Text(if (byAuthor) "按系列" else "按作者")
-                    }
+                    }) { Text("修补文件") }
                     TextButton(onClick = {
                         if (Container.settings.confirmDelete) showClearAll = true else {
                             Container.download.clearAll(); refresh()
@@ -196,12 +228,12 @@ fun DownloadsScreen(nav: NavHostController) {
         if (showClearAll) {
             AlertDialog(
                 onDismissRequest = { showClearAll = false },
-                title = { Text("清空全部离线内容？") },
-                text = { Text("会删除所有已缓存章节、插图与下载记录，书架与收藏保留。") },
+                title = { Text("清空全部下载记录？") },
+                text = { Text("只删除下载记录，已下载到下载目录的正文与插图会保留。") },
                 confirmButton = {
                     TextButton(onClick = {
                         showClearAll = false
-                        Container.download.clearAll()
+                        Container.download.clearRecords()
                         refresh()
                     }) { Text("清空") }
                 },
@@ -212,24 +244,14 @@ fun DownloadsScreen(nav: NavHostController) {
         confirmSeries?.let { group ->
             AlertDialog(
                 onDismissRequest = { confirmSeries = null },
-                title = { Text(if (group.authorId > 0L) "删除该作者的全部离线内容？" else "删除整个系列？") },
+                title = { Text("删除该作者的全部下载记录？") },
                 text = {
-                    Text(
-                        if (group.authorId > 0L) {
-                            "「${group.title}」下的 ${group.entries.size} 章会被删除，收藏与历史不受影响。"
-                        } else {
-                            "「${group.title}」共 ${group.entries.size} 章离线内容会被删除，收藏与历史不受影响。"
-                        },
-                    )
+                    Text("「${group.title}」下的 ${group.entries.size} 条记录会被删除，下载目录中的文件保留。")
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmSeries = null
-                        if (group.authorId > 0L) {
-                            group.entries.forEach { Container.download.delete(it.novelId) }
-                        } else {
-                            Container.download.deleteSeries(group.seriesId)
-                        }
+                        Container.download.forgetAll(group.entries)
                         refresh()
                     }) { Text("删除") }
                 },
@@ -240,12 +262,12 @@ fun DownloadsScreen(nav: NavHostController) {
         confirmChapter?.let { entry ->
             AlertDialog(
                 onDismissRequest = { confirmChapter = null },
-                title = { Text("删除这章的离线内容？") },
-                text = { Text("「${entry.title}」的缓存会被删除，收藏与历史不受影响。") },
+                title = { Text("删除这条下载记录？") },
+                text = { Text("「${entry.title}」的记录会被删除，下载目录中的文件保留。") },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmChapter = null
-                        Container.download.delete(entry.novelId)
+                        Container.download.forget(entry.novelId)
                         refresh()
                     }) { Text("删除") }
                 },
@@ -253,7 +275,7 @@ fun DownloadsScreen(nav: NavHostController) {
             )
         }
 
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState) {
             if (actionMsg.isNotBlank()) {
                 item {
                     Text(
@@ -267,24 +289,29 @@ fun DownloadsScreen(nav: NavHostController) {
             if (queue.running || queue.total > 0) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        val waiting = (queue.total - queue.finished - queue.failed).coerceAtLeast(0)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (queue.running) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
                             }
                             Text(
-                                if (queue.running) "下载中 ${queue.finished}/${queue.total}" else "队列空闲",
+                                when {
+                                    queue.running -> "下载中 ${queue.finished}/${queue.total}"
+                                    waiting > 0 -> "已暂停，待下载 $waiting 章"
+                                    else -> "队列空闲"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.weight(1f),
                             )
                             if (queue.running) {
                                 TextButton(onClick = {
-                                    Container.download.cancelPending()
+                                    Container.download.pause()
                                     refresh()
                                 }) { Text("暂停") }
-                            } else {
+                            } else if (waiting > 0) {
                                 TextButton(onClick = {
-                                    Container.download.start()
+                                    Container.download.resume()
                                     refresh()
                                 }) { Text("继续") }
                             }
@@ -332,7 +359,7 @@ fun DownloadsScreen(nav: NavHostController) {
                         if (Container.settings.confirmDelete) {
                             confirmChapter = entry
                         } else {
-                            Container.download.delete(entry.novelId)
+                            Container.download.forget(entry.novelId)
                             refresh()
                         }
                     },
@@ -340,15 +367,33 @@ fun DownloadsScreen(nav: NavHostController) {
                         if (Container.settings.confirmDelete) {
                             confirmSeries = group
                         } else {
-                            if (group.authorId > 0L) group.entries.forEach { Container.download.delete(it.novelId) }
-                            else Container.download.deleteSeries(group.seriesId)
+                            Container.download.forgetAll(group.entries)
                             refresh()
                         }
                     },
-                    deleteLabel = if (byAuthor) "删除该作者" else "删除整系列",
+                    readableIds = readableIds,
+                    deleteLabel = "删除该作者",
+                    onUpdate = if (group.authorId > 0L) {
+                        {
+                            actionMsg = "正在获取 ${group.title} 的作品…"
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { Container.downloadAuthorMissing(group.authorId) }
+                                }
+                                actionMsg = result.fold(
+                                    onSuccess = { if (it > 0) "已补下载 $it 章" else "该作者没有未下载的章节" },
+                                    onFailure = { "更新失败：${it.message ?: it.javaClass.simpleName}" },
+                                )
+                                refresh()
+                            }
+                        }
+                    } else null,
                     onRetry = {
-                        Container.download.retryFailed()
-                        Container.download.start()
+                        val targets = group.entries.filter {
+                            it.state == "failed" || (it.state == "done" && it.novelId !in readableIds)
+                        }
+                        targets.forEach { Container.download.retry(it.novelId) }
+                        actionMsg = "已重新排队 ${targets.size} 章"
                         refresh()
                     },
                 )
@@ -362,12 +407,14 @@ fun DownloadsScreen(nav: NavHostController) {
 @Composable
 private fun GroupCard(
     group: DownloadGroup,
+    readableIds: Set<Long>,
     open: Boolean,
     onToggle: () -> Unit,
     onOpenReader: (DownloadEntry) -> Unit,
     onDeleteChapter: (DownloadEntry) -> Unit,
     onDeleteSeries: () -> Unit,
     onRetry: () -> Unit,
+    onUpdate: (() -> Unit)?,
     deleteLabel: String,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -389,7 +436,7 @@ private fun GroupCard(
                 Text(
                     buildString {
                         append(group.subtitle).append(" · ")
-                        append("可读 ${group.readable}/${group.entries.size} 章")
+                        append("可读 ${group.readableCount(readableIds)}/${group.entries.size} 章")
                         if (group.pending > 0) append(" · 待下 ${group.pending}")
                         if (group.failed > 0) append(" · 失败 ${group.failed}")
                     },
@@ -404,7 +451,9 @@ private fun GroupCard(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (group.failed > 0) TextButton(onClick = onRetry) { Text("重试失败章") }
+            val problem = group.problemCount(readableIds)
+            if (problem > 0) TextButton(onClick = onRetry) { Text("重试 $problem 章") }
+            if (onUpdate != null) TextButton(onClick = onUpdate) { Text("更新") }
             TextButton(onClick = onDeleteSeries) { Text(deleteLabel) }
         }
 
@@ -425,7 +474,7 @@ private fun GroupCard(
                         )
                         Text(
                             when (entry.state) {
-                                "done" -> if (Container.readable(entry.novelId)) "已缓存" else "记录在但正文不可读，可重试"
+                                "done" -> if (entry.novelId in readableIds) "已缓存" else "记录在但正文不可读，可重试"
                                 "failed" -> "失败：${entry.error.ifEmpty { "未知错误" }}"
                                 "running" -> "下载中"
                                 else -> "排队中"
@@ -436,7 +485,7 @@ private fun GroupCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (entry.state != "done" || !Container.readable(entry.novelId)) {
+                    if (entry.state != "done" || entry.novelId !in readableIds) {
                         IconButton(onClick = { Container.download.retry(entry.novelId) }) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "重试下载")
                         }

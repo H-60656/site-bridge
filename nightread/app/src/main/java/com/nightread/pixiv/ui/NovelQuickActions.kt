@@ -40,7 +40,10 @@ object NovelQuickActions {
             if (wantBookmark) {
                 if (settings.loggedIn) {
                     runCatching { Container.repository.bookmarkAdd(novel.id) }
-                        .onSuccess { notes.add("已收藏") }
+                        .onSuccess {
+                            Container.bookmarks.add(base)
+                            notes.add("已收藏")
+                        }
                         .onFailure { notes.add("收藏失败：${it.message ?: it.javaClass.simpleName}") }
                 } else {
                     notes.add("未登录，跳过收藏")
@@ -48,8 +51,7 @@ object NovelQuickActions {
             }
             if (wantCache && !wantShelf) {
                 runCatching {
-                    Container.download.enqueue(chapters.mapIndexed { index, chapter -> chapter to index })
-                    chapters.size
+                    Container.downloadToShelf(chapters.mapIndexed { index, chapter -> chapter to index })
                 }.onSuccess { size -> notes.add(if (size > 1) "已缓存整个系列 $size 章" else "已缓存 1 章") }
                     .onFailure { notes.add("缓存失败：${it.message ?: it.javaClass.simpleName}") }
             }

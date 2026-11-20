@@ -23,6 +23,11 @@ class StrokeTextView @JvmOverloads constructor(
             invalidate()
         }
 
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
     override fun onDraw(canvas: Canvas) {
         val layout = layout ?: return super.onDraw(canvas)
         strokePaint.textSize = textSize

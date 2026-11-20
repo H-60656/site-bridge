@@ -15,14 +15,19 @@ import androidx.media3.session.MediaSessionService
 import com.asmr.player.AsmrApp
 import com.asmr.player.BuildConfig
 import com.asmr.player.MainActivity
+import com.asmr.player.ui.screens.player.Cue
+import com.asmr.player.ui.screens.player.ScriptParser
+import com.asmr.player.ui.screens.player.SubtitleTimeline
 import com.asmr.player.util.AppLog
 import com.asmr.player.data.remote.Upstream
 import com.asmr.player.domain.AudioTrack
+import com.asmr.player.domain.forTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
@@ -156,25 +161,31 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             var cachedUrl = ""
-            var cues = emptyList<com.asmr.player.ui.screens.player.Cue>()
-            PlayerConnection.state.collect { state ->
-                if (!enabled || !android.provider.Settings.canDrawOverlays(this@PlaybackService) || state.scripts.isEmpty()) {
-                    lyricsOverlay.hide()
-                    return@collect
+            var cachedText = ""
+            var cues = emptyList<Cue>()
+            combine(PlayerConnection.state, SubtitlePlaybackCache.state) { state, cache -> state to cache }
+                .collect { (state, cache) ->
+                    if (!enabled || !android.provider.Settings.canDrawOverlays(this@PlaybackService) || state.scripts.isEmpty()) {
+                        lyricsOverlay.hide()
+                        return@collect
+                    }
+                    val url = state.scripts.forTrack(state.album, state.sourceTrackTitle)
+                        .minByOrNull { it.language.rank }?.url
+                        ?: run {
+                            lyricsOverlay.hide()
+                            return@collect
+                        }
+                    val cached = cache?.takeIf { it.url == url }
+                    val text = cached?.text ?: AsmrApp.instance.asmr.scriptText(url).getOrNull().orEmpty()
+                    if (url != cachedUrl || text != cachedText) {
+                        cachedUrl = url
+                        cachedText = text
+                        cues = ScriptParser.parse(text)
+                    }
+                    val cue = SubtitleTimeline.activeCue(cues, state.positionMs, timingOffsetMs)
+                    val lyric = cue?.text
+                    if (lyric.isNullOrBlank()) lyricsOverlay.hide() else lyricsOverlay.show(lyric)
                 }
-                val url = state.scripts.minByOrNull { it.language.rank }?.url ?: return@collect
-                if (url != cachedUrl) {
-                    cachedUrl = url
-                    cues = AsmrApp.instance.asmr.scriptText(url).getOrNull()
-                        ?.let(com.asmr.player.ui.screens.player.ScriptParser::parse)
-                        .orEmpty()
-                }
-                // 与播放页/字幕面板一致：正值让歌词延后（落后音频）出现。
-                val adjusted = state.positionMs - timingOffsetMs
-                val index = cues.indexOfLast { adjusted >= it.startMs }
-                val text = if (index >= 0) cues[index].text else null
-                if (text.isNullOrBlank()) lyricsOverlay.hide() else lyricsOverlay.show(text)
-            }
         }
     }
 
@@ -317,8 +328,12 @@ class PlaybackService : MediaSessionService() {
         val track = AudioTrack(
             hash = extras.getString(PlaybackExtras.KEY_TRACK_HASH) ?: item.mediaId,
             workId = extras.getLong(PlaybackExtras.KEY_WORK_ID),
-            workTitle = item.mediaMetadata.artist?.toString().orEmpty(),
-            title = item.mediaMetadata.title?.toString().orEmpty(),
+            workTitle = extras.getString(PlaybackExtras.KEY_SOURCE_WORK_TITLE)
+                ?.takeIf { it.isNotBlank() }
+                ?: item.mediaMetadata.artist?.toString().orEmpty(),
+            title = extras.getString(PlaybackExtras.KEY_SOURCE_TRACK_TITLE)
+                ?.takeIf { it.isNotBlank() }
+                ?: item.mediaMetadata.title?.toString().orEmpty(),
             streamUrl = "",
             downloadUrl = "",
             durationSec = if (duration > 0) duration / 1000.0 else 0.0,

@@ -52,6 +52,7 @@ fun TrackRow(
     onQueueNext: () -> Unit,
     onQueueEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    displayTitle: String = track.title,
 ) {
     var queueMenu by remember { mutableStateOf(false) }
     Row(
@@ -83,25 +84,30 @@ fun TrackRow(
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = track.title,
+                text = displayTitle,
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (isCurrent) Coral else MaterialTheme.colorScheme.onBackground,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (track.folders.isNotEmpty()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = buildString {
-                        append(track.folders.joinToString(" · "))
-                        com.asmr.player.domain.AudioOrdering.tag(track).takeIf { it.isNotBlank() }
-                            ?.let { append("  ·  ").append(it) }
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (track.folders.isNotEmpty()) {
+                    Text(
+                        text = buildString {
+                            append(track.folders.joinToString(" · "))
+                            com.asmr.player.domain.AudioOrdering.tag(track).takeIf { it.isNotBlank() }
+                                ?.let { append("  ·  ").append(it) }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                SubtitleBadge(hasSubtitle = track.scripts.isNotEmpty())
             }
         }
         Spacer(Modifier.width(8.dp))

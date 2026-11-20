@@ -21,6 +21,8 @@ object PlaybackExtras {
     const val KEY_TRACK_HASH = "track_hash"
     const val KEY_SCRIPTS = "scripts"
     const val KEY_NSFW = "nsfw"
+    const val KEY_SOURCE_WORK_TITLE = "source_work_title"
+    const val KEY_SOURCE_TRACK_TITLE = "source_track_title"
 }
 
 object MediaItemFactory {
@@ -32,6 +34,8 @@ object MediaItemFactory {
         localPath: String?,
         mode: SourceMode,
         nsfw: Boolean = false,
+        displayTitle: String = track.title,
+        displayWorkTitle: String = track.workTitle,
     ): MediaItem {
         val localUri = validLocalUri(localPath)
         val remoteUri = if (mode == SourceMode.PROXY && BaseUrl.isUsable(baseUrl)) {
@@ -51,10 +55,12 @@ object MediaItemFactory {
             putString(PlaybackExtras.KEY_TRACK_HASH, track.hash)
             putString(PlaybackExtras.KEY_SCRIPTS, track.scripts.orderedForPlayback().joinToString("\n") { it.encode() })
             putBoolean(PlaybackExtras.KEY_NSFW, nsfw)
+            putString(PlaybackExtras.KEY_SOURCE_WORK_TITLE, track.workTitle)
+            putString(PlaybackExtras.KEY_SOURCE_TRACK_TITLE, track.title)
         }
         val metadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.workTitle)
+            .setTitle(displayTitle)
+            .setArtist(displayWorkTitle)
             .setAlbumTitle(track.folders.joinToString(" / "))
             .setArtworkUri(if (nsfw) null else artwork?.let(Uri::parse))
             .setIsPlayable(true)

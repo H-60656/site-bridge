@@ -5,9 +5,13 @@ import com.asmr.player.data.local.DownloadState
 import com.asmr.player.data.local.storedLocation
 import com.asmr.player.data.repo.AsmrRepository
 import com.asmr.player.data.repo.LibraryRepository
+import com.asmr.player.data.translate.MetaTranslationKind
+import com.asmr.player.data.translate.metaTranslation
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.ScriptRef
+import com.asmr.player.domain.forTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -26,7 +30,10 @@ class PlaybackQueue(
         val baseUrl = asmr.proxyBase()
         // 一次批量查询替代逐轨查询（大队列时原先要发 N 次 Room 请求）。
         val downloads = library.findDownloads(tracks.map { it.hash })
+        val translations = library.metaTranslations.first()
         val workId = tracks.firstOrNull()?.workId ?: 0L
+        val workDownloaded = downloads.values.any { it.state == DownloadState.DONE && it.workId == workId } ||
+            (workId > 0L && library.downloadsOf(workId).any { it.state == DownloadState.DONE })
         val sharedLocal = library.sharedLocalScript(workId)
         var shared = library.mergeSharedScripts(workId, tracks.flatMap { it.scripts })
         if (shared.isEmpty() && tracks.any { it.scripts.isEmpty() }) {
@@ -36,6 +43,7 @@ class PlaybackQueue(
                 }.orEmpty()
         }
         tracks.map { track ->
+            val sharedForTrack = shared.forTrack(track.folders.joinToString(" / "), track.title)
             val download = downloads[track.hash]?.takeIf { it.state == DownloadState.DONE }
             val stored = download?.storedLocation()
             val useLocal = stored != null && (stored.startsWith("content:") || File(stored).exists())
@@ -52,9 +60,19 @@ class PlaybackQueue(
             val scripts = when {
                 download != null -> localScript?.let {
                     listOf(ScriptRef(if (it.startsWith("content:")) it else "file://$it", track.title, track.folders))
-                } ?: readableRefs.takeIf { it.isNotEmpty() } ?: shared
+                } ?: readableRefs.takeIf { it.isNotEmpty() } ?: sharedForTrack
                 readableRefs.isNotEmpty() -> readableRefs
-                else -> shared
+                else -> sharedForTrack
+            }
+            val displayTitle = if (download != null) {
+                translations.metaTranslation(MetaTranslationKind.TRACK_TITLE, track.title)
+            } else {
+                track.title
+            }
+            val displayWorkTitle = if (workDownloaded) {
+                translations.metaTranslation(MetaTranslationKind.WORK_TITLE, track.workTitle)
+            } else {
+                track.workTitle
             }
             MediaItemFactory.create(
                 track.copy(scripts = scripts),
@@ -63,6 +81,8 @@ class PlaybackQueue(
                 downloaded,
                 mode,
                 nsfw,
+                displayTitle,
+                displayWorkTitle,
             )
         }
     }

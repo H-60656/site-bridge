@@ -33,8 +33,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -68,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asmr.player.BuildConfig
 import com.asmr.player.data.translate.TranslationConfig
 import com.asmr.player.data.translate.TranslationProvider
+import com.asmr.player.domain.SourceId
 import com.asmr.player.ui.components.AmbientBackground
 import com.asmr.player.util.formatSize
 import com.asmr.player.ui.theme.Coral
@@ -199,6 +203,33 @@ fun SettingsScreen(
             Spacer(Modifier.height(14.dp))
 
             SettingCard(title = "数据来源") {
+                Text(
+                    text = "资源来源",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SourceId.entries.forEach { source ->
+                        FilterChip(
+                            selected = state.sourceId == source.id,
+                            onClick = { viewModel.setSource(source) },
+                            label = { Text(source.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Coral.copy(alpha = 0.2f),
+                                selectedLabelColor = Coral,
+                                labelColor = TextSecondary,
+                            ),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "切换后首页、搜索、详情与下载都按当前来源读取。ASMR Hentai 为直连新站，音轨与 AI 字幕按站点接口适配。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Rounded.Bolt,
@@ -228,7 +259,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "若 ECH 通道仍被拦，可填一个自建 asmr-api 地址作为兜底；App 会同时请求内置通道与备用接口，优先采用内置通道的结果。",
+                    text = "若 ECH 通道仍被拦，可填一个自建 asmr-api 地址作为兜底；App 会同时请求内置通道与备用接口，优先采用内置通道的结果。地址必须是 https://（明文只在 127.0.0.1 / localhost 上放行，填局域网 http:// 会被网络策略直接拒绝）。",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
@@ -352,10 +383,10 @@ fun SettingsScreen(
             }
 
             Spacer(Modifier.height(12.dp))
-            SettingCard(title = "日语字幕在线翻译") {
+            SettingCard(title = "字幕与元数据翻译") {
                 SwitchRow(
-                    title = "启用日语字幕在线翻译",
-                    subtitle = "默认关闭，开启后按服务商配置 Key；识别为日文时整份字幕只翻译一次并缓存，失败保留日文原文",
+                    title = "启用自动翻译",
+                    subtitle = "默认开启；日文字幕整份翻译，火狐本地引擎也会自动翻译英文字幕；首页、搜索、详情和已下载作品的标题、社团、标签、声优、音轨自动翻译并持久化，同时标注原语言",
                     checked = state.autoTranslateJapanese,
                     onCheckedChange = viewModel::setAutoTranslateJapanese,
                 )
@@ -391,7 +422,8 @@ fun SettingsScreen(
                     TranslationProvider.BING,
                     TranslationProvider.SOGOU,
                     TranslationProvider.YOUDAO,
-                    TranslationProvider.MYMEMORY -> Unit
+                    TranslationProvider.MYMEMORY,
+                    TranslationProvider.FIREFOX -> Unit
                     TranslationProvider.DEEPL -> {
                         TranslationField(
                             label = "DeepL API Key",
@@ -467,13 +499,16 @@ fun SettingsScreen(
                         TranslationProvider.BAIDU -> "在百度翻译开放平台申请通用文本翻译的 AppID 与密钥，按字符计费。"
                         TranslationProvider.GOOGLE -> "Google Cloud Translation v2，需要能访问 googleapis.com 的网络环境。"
                         TranslationProvider.OPENAI -> "任何兼容 /v1/chat/completions 的服务均可，模型名按服务商填写。"
+                        TranslationProvider.FIREFOX -> "火狐 Bergamot 离线引擎；首次使用下载约 72MB 压缩模型（解压约 102MB），Wi‑Fi 约 1–3 分钟，首次翻译加载约 10–30 秒，之后完全离线、不占用在线额度。"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (provider.free) {
+                    text = if (provider == TranslationProvider.FIREFOX) {
+                        "全部在设备本地推理，不上传文本；首次翻译前会自动下载模型，下载完成后详情页可批量翻译。低端设备首次加载会稍慢。"
+                    } else if (provider.free) {
                         "日文字幕会按句拆分后逐句翻译，最多 2 路并行，请求间隔约 600ms；免费接口不需要 Key 或登录，失败会自动重试。"
                     } else {
                         "反代地址留空走官方接口；填写后按服务商标准路径拼接。日文字幕会按句拆分后分批翻译（每批最多 4 句），最多 2 路并行，请求间隔约 600ms。"
@@ -481,6 +516,41 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
+                if (provider == TranslationProvider.FIREFOX) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (state.firefoxTotalBytes > 0L && state.firefoxDownloading) {
+                            "${state.firefoxStatus} · ${formatSize(state.firefoxDownloadedBytes)} / ${formatSize(state.firefoxTotalBytes)}"
+                        } else {
+                            state.firefoxStatus
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                    if (state.firefoxDownloading) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { state.firefoxProgress / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Coral,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = viewModel::preloadFirefoxModels,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        enabled = !state.firefoxDownloading,
+                    ) {
+                        Text(
+                            if (state.firefoxDownloading) {
+                                "下载中 ${state.firefoxProgress}%"
+                            } else {
+                                "预下载/检查离线模型"
+                            },
+                        )
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
@@ -807,7 +877,7 @@ private fun ServerField(
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text("http://192.168.1.10:8765", color = TextSecondary) },
+        placeholder = { Text("https://example.com", color = TextSecondary) },
         leadingIcon = {
             Icon(Icons.Rounded.Link, contentDescription = null, tint = TextSecondary)
         },
