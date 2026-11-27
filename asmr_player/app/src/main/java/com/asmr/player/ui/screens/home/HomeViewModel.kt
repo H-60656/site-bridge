@@ -15,15 +15,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class HomeUiState(
     val items: List<WorkItem> = emptyList(),
+    val sourceLabel: String = SourceId.ASMR_ONE.label,
     val recommended: List<WorkItem> = emptyList(),
-    val loading: Boolean = false,
+    val loading: Boolean = true,
     val loadingMore: Boolean = false,
     val error: String? = null,
     val page: Int = 1,
@@ -57,12 +57,25 @@ class HomeViewModel(
         _state.update { it.copy(subtitleFilter = filter) }
     }
     private var generation = 0
+    private var currentSource: SourceId? = null
 
     init {
-        refresh()
         viewModelScope.launch {
-            repository.sourceId.drop(1).distinctUntilChanged().collect {
-                refresh()
+            repository.sourceId.distinctUntilChanged().collect { source ->
+                val changed = currentSource != null && currentSource != source
+                currentSource = source
+                _state.update {
+                    it.copy(
+                        sourceLabel = source.label,
+                        items = if (changed) emptyList() else it.items,
+                        recommended = if (changed) emptyList() else it.recommended,
+                        totalCount = if (changed) 0 else it.totalCount,
+                        page = if (changed) 1 else it.page,
+                        endReached = if (changed) false else it.endReached,
+                        error = if (changed) null else it.error,
+                    )
+                }
+                if (changed || _state.value.items.isEmpty()) refresh()
             }
         }
     }
@@ -78,11 +91,11 @@ class HomeViewModel(
         load(page = current.page + 1, replace = false)
     }
 
-    private fun loadRecommendations(token: Int) {
+    private fun loadRecommendations(token: Int, source: SourceId) {
         viewModelScope.launch {
             val favoriteCodes = library.favorites.first()
                 .mapNotNull { SourceId.hentaiCode(it.workId) }
-            val result = repository.recommendations(favoriteCodes)
+            val result = repository.recommendations(favoriteCodes, source)
             if (token != generation) return@launch
             result.onSuccess { recommended ->
                 _state.update { it.copy(recommended = recommended) }
@@ -114,11 +127,11 @@ class HomeViewModel(
                 loading = replace,
                 loadingMore = !replace,
                 error = null,
-                recommended = if (replace) emptyList() else it.recommended,
             )
         }
         job = viewModelScope.launch {
-            val result = repository.works(page)
+            val source = currentSource ?: SourceId.fromId(settings.settings.first().sourceId)
+            val result = repository.works(page, source)
             // 与 SearchViewModel 一致：被取消/淘汰的旧请求不允许再写回状态，
             // 否则会把新一轮的 loading 覆盖成 false，或写入过期的错误提示。
             if (token != generation) return@launch
@@ -134,11 +147,12 @@ class HomeViewModel(
                             loadingMore = false,
                             page = page,
                             totalCount = pageData.totalCount,
-                            endReached = pageData.items.isEmpty() || distinct.size >= pageData.totalCount,
+                            endReached = pageData.items.isEmpty() ||
+                                (pageData.totalCount > 0 && distinct.size >= pageData.totalCount),
                         )
                     }
                     translateVisible(pageData.items + pageData.recommended)
-                    if (replace) loadRecommendations(token)
+                    if (replace && source != SourceId.ASMR_MOON) loadRecommendations(token, source)
                 }
                 .onFailure { throwable ->
                     _state.update {

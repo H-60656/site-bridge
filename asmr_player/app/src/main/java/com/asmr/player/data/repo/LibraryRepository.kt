@@ -76,6 +76,7 @@ class LibraryRepository(private val context: Context) {
     suspend fun findFavorite(workId: Long): FavoriteEntity? = favoritesDao.find(workId)
 
     suspend fun setFavorite(item: WorkItem, trackCount: Int, status: Int) {
+        val existing = favoritesDao.find(item.id)
         favoritesDao.upsert(
             FavoriteEntity(
                 workId = item.id,
@@ -85,8 +86,9 @@ class LibraryRepository(private val context: Context) {
                 nsfw = item.nsfw,
                 durationSec = item.durationSec,
                 trackCount = trackCount,
-                savedAt = System.currentTimeMillis(),
+                savedAt = existing?.savedAt ?: System.currentTimeMillis(),
                 status = status,
+                hall = existing?.hall ?: false,
             ),
         )
         withContext(Dispatchers.IO) {

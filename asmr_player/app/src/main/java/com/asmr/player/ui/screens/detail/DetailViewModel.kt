@@ -16,7 +16,10 @@ import com.asmr.player.download.DownloadManager
 import com.asmr.player.player.PlaybackQueue
 import com.asmr.player.player.PlayerConnection
 import com.asmr.player.util.AppLog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -83,7 +86,25 @@ class DetailViewModel(
         val token = ++generation
         _state.update { it.copy(loading = true, error = null) }
         loadJob = viewModelScope.launch {
-            val result = repository.detail(workId)
+            val remote = async(Dispatchers.IO) { repository.detail(workId) }
+            val offline = withContext(Dispatchers.IO) { library.offlineDetail(workId) }
+            if (token != generation) return@launch
+            if (offline != null) {
+                val status = library.findFavorite(workId)?.status
+                rawDetail = offline
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        detail = display(offline),
+                        favoriteStatus = status,
+                        translations = metaTranslations,
+                        originalTitle = offline.work.title,
+                        originalLanguage = TranslationLanguage.label(offline.work.title),
+                    )
+                }
+                translate(offline)
+            }
+            val result = remote.await()
             if (token != generation) return@launch
             result
                 .onSuccess { detail ->
@@ -102,6 +123,13 @@ class DetailViewModel(
                     translate(detail)
                 }
                 .onFailure { throwable ->
+                    if (offline != null) {
+                        AppLog.i(
+                            "DETAIL",
+                            "离线详情已先行展示 work=$workId 轨道=${offline.tracks.size} 远端刷新失败=${throwable.message}",
+                        )
+                        return@onFailure
+                    }
                     val cached = library.offlineDetail(workId)
                     if (cached != null) {
                         AppLog.i(
@@ -171,10 +199,10 @@ class DetailViewModel(
         val scoped = if (_state.value.selectedVersion == null) AudioOrdering.bestGroup(tracks) else tracks
         viewModelScope.launch {
             val memory = library.resumeTrackOf(detail.work.id)
-            val index = memory?.first
+            val found = memory?.first
                 ?.let { hash -> scoped.indexOfFirst { it.hash == hash } }
-                ?.takeIf { it >= 0 } ?: 0
-            startPlayback(scoped, index, memory?.second)
+                ?: -1
+            startPlayback(scoped, found.coerceAtLeast(0), memory?.second?.takeIf { found >= 0 })
         }
     }
 

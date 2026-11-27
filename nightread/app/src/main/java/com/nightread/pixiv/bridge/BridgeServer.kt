@@ -2,7 +2,6 @@ package com.nightread.pixiv.bridge
 
 import android.content.Context
 import com.nightread.pixiv.core.Container
-import com.nightread.pixiv.data.DownloadEntry
 import com.nightread.pixiv.data.HistoryEntry
 import com.nightread.pixiv.net.HttpRequest
 import com.nightread.pixiv.net.Novel
@@ -212,15 +211,15 @@ class BridgeServer(context: Context, port: Int) : NanoHTTPD("127.0.0.1", port) {
 
     private fun downloads(): Response {
         val array = JSONArray()
-        Container.downloads.done().forEach { entry: DownloadEntry ->
+        Container.download.cachedChapters().forEach { entry ->
             array.put(
                 JSONObject()
-                    .put("novel_id", entry.novelId)
-                    .put("series_id", entry.seriesId)
-                    .put("series_title", entry.seriesTitle)
-                    .put("title", entry.title)
+                    .put("novel_id", entry.novel.id)
+                    .put("series_id", entry.novel.seriesId)
+                    .put("series_title", entry.novel.seriesTitle)
+                    .put("title", entry.novel.title)
                     .put("chapter_index", entry.chapterIndex)
-                    .put("cover", entry.cover),
+                    .put("cover", entry.novel.coverUrl),
             )
         }
         return json(JSONObject().put("downloads", array))

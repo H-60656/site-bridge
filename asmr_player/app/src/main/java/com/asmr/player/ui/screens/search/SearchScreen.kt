@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.asmr.player.domain.SourceId
 import com.asmr.player.ui.components.AmbientBackground
 import com.asmr.player.ui.components.EmptyState
 import com.asmr.player.ui.components.ErrorPanel
@@ -83,12 +84,26 @@ fun SearchScreen(
                     style = MaterialTheme.typography.displaySmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
+                Text(
+                    text = "当前资源站：${state.sourceLabel}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = state.query,
                     onValueChange = viewModel::onQueryChange,
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("作品名 / 社团 / 关键词", color = TextSecondary) },
+                    placeholder = {
+                        Text(
+                            if (state.sourceLabel == SourceId.ASMR_MOON.label) {
+                                "作品名 / 社团 / 关键词 / 作品ID"
+                            } else {
+                                "作品名 / 社团 / 关键词 / 作品ID / RJ编号"
+                            },
+                            color = TextSecondary,
+                        )
+                    },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
                     },
@@ -118,7 +133,11 @@ fun SearchScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "多标签搜索：用空格分隔多个标签，结果需同时包含全部词（例：耳语 舔耳）",
+                    text = if (state.sourceLabel == SourceId.ASMR_MOON.label) {
+                        "多标签搜索：用空格分隔多个标签，结果需同时包含全部词（例：耳语 舔耳）\n输入纯数字时按作品ID直接查找"
+                    } else {
+                        "多标签搜索：用空格分隔多个标签，结果需同时包含全部词（例：耳语 舔耳）\n输入纯数字或 RJ 编号时按作品直接查找"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
@@ -139,11 +158,22 @@ fun SearchScreen(
                 state.items.isEmpty() -> EmptyState(
                     icon = Icons.Rounded.Search,
                     title = "没有找到「${state.submittedQuery}」",
-                    hint = "换个关键词，或确认接口服务能正常访问上游",
+                    hint = when (state.sourceLabel) {
+                        SourceId.ASMR_MOON.label ->
+                            "若 Moon 提示人机验证，可切换网络或稍后重试"
+                        SourceId.ASMR_HENTAI.label ->
+                            "换个关键词，或检查 asmrhentai 站点连接"
+                        else ->
+                            "换个关键词，或确认接口服务能正常访问上游"
+                    },
                 )
                 else -> {
                     Text(
-                        text = "共 ${state.totalCount} 条结果",
+                        text = if (state.totalCount > 0) {
+                            "共 ${state.totalCount} 条结果"
+                        } else {
+                            "已加载 ${state.items.size} 条结果"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
@@ -230,7 +260,7 @@ private fun RecentSearches(
         if (recent.isEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "输入关键词后回车，搜索会直连你的接口服务。",
+                text = "输入关键词后回车，搜索会按当前资源站读取结果。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )

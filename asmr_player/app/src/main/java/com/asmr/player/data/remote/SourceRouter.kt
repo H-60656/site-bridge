@@ -12,12 +12,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 enum class SourceMode { DIRECT, PROXY }
 
+enum class RouteResult { IDLE, BUILTIN_OK, BACKUP_OK, FAILED }
+
 class SourceRouter(private val settings: SettingsStore) {
 
     private val bridge = AsmrBridge()
 
     private val _mode = MutableStateFlow(SourceMode.DIRECT)
     val mode: StateFlow<SourceMode> = _mode.asStateFlow()
+    private val _requested = MutableStateFlow(false)
+    val requested: StateFlow<Boolean> = _requested.asStateFlow()
+    private val _lastResult = MutableStateFlow(RouteResult.IDLE)
+    val lastResult: StateFlow<RouteResult> = _lastResult.asStateFlow()
 
     private val _proxyBase = MutableStateFlow("")
     val proxyBase: StateFlow<String> = _proxyBase.asStateFlow()
@@ -26,11 +32,19 @@ class SourceRouter(private val settings: SettingsStore) {
         direct: suspend AsmrBridge.() -> T,
         proxy: suspend AsmrApi.() -> T,
     ): T {
+        _requested.value = true
         val base = BaseUrl.normalize(settings.baseUrl.first())
         _proxyBase.value = base
         if (!BaseUrl.isUsable(base)) {
             _mode.value = SourceMode.DIRECT
-            return bridge.direct()
+            return try {
+                bridge.direct().also { _lastResult.value = RouteResult.BUILTIN_OK }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _lastResult.value = RouteResult.FAILED
+                throw error
+            }
         }
         val api = NetworkFactory.api(base)
         return coroutineScope {
@@ -40,6 +54,7 @@ class SourceRouter(private val settings: SettingsStore) {
             if (early != null && early.isSuccess) {
                 proxyJob.cancel()
                 _mode.value = SourceMode.DIRECT
+                _lastResult.value = RouteResult.BUILTIN_OK
                 return@coroutineScope early.getOrThrow()
             }
             // 同样不能用 runCatching：外层被取消时这里会把取消当成"代理失败"，转而抛 direct 的错误。
@@ -55,11 +70,19 @@ class SourceRouter(private val settings: SettingsStore) {
                 // 会被最慢约 22s 的 DIRECT 拖住，1.5s 抢跑就失去意义。
                 directJob.cancel()
                 _mode.value = SourceMode.PROXY
+                _lastResult.value = RouteResult.BACKUP_OK
                 return@coroutineScope proxyResult.getOrThrow()
             }
             val finalDirect = early ?: directJob.await()
             _mode.value = SourceMode.DIRECT
-            finalDirect.getOrThrow()
+            return@coroutineScope try {
+                finalDirect.getOrThrow().also { _lastResult.value = RouteResult.BUILTIN_OK }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _lastResult.value = RouteResult.FAILED
+                throw error
+            }
         }
     }
 

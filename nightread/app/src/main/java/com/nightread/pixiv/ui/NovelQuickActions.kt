@@ -51,8 +51,8 @@ object NovelQuickActions {
             }
             if (wantCache && !wantShelf) {
                 runCatching {
-                    Container.downloadToShelf(chapters.mapIndexed { index, chapter -> chapter to index })
-                }.onSuccess { size -> notes.add(if (size > 1) "已缓存整个系列 $size 章" else "已缓存 1 章") }
+                    Container.download.enqueue(chapters.mapIndexed { index, chapter -> chapter to index })
+                }.onSuccess { notes.add(if (chapters.size > 1) "已缓存整个系列 ${chapters.size} 章" else "已缓存 1 章") }
                     .onFailure { notes.add("缓存失败：${it.message ?: it.javaClass.simpleName}") }
             }
             val message = notes.joinToString(" · ")

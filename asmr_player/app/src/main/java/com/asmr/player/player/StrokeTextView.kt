@@ -17,6 +17,13 @@ class StrokeTextView @JvmOverloads constructor(
         color = Color.BLACK
     }
 
+    var strokeColor: Int = Color.BLACK
+        set(value) {
+            field = value
+            strokePaint.color = value
+            invalidate()
+        }
+
     var strokeWidthPx: Float = 4f
         set(value) {
             field = value

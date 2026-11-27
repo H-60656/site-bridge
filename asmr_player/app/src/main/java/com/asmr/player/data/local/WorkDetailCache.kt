@@ -1,6 +1,7 @@
 package com.asmr.player.data.local
 
 import android.content.Context
+import com.asmr.player.domain.AudioOrdering
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.ScriptLanguage
 import com.asmr.player.domain.ScriptLanguageRules
@@ -147,7 +148,7 @@ object WorkDetailCache {
                         }
                     }.orEmpty(),
                     nsfw = workItem.nsfw,
-                )
+                ).let { it.copy(versionGroup = AudioOrdering.tag(it)) }
             }
         }.orEmpty()
         return WorkDetail(

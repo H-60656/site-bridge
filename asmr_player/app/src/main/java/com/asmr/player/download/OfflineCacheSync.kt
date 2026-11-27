@@ -10,6 +10,7 @@ import com.asmr.player.data.remote.EchTunnel
 import com.asmr.player.data.remote.NetworkDiagnostics
 import com.asmr.player.data.remote.Upstream
 import com.asmr.player.data.repo.AsmrRepository
+import com.asmr.player.domain.SourceId
 import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.domain.WorkDetail
@@ -60,7 +61,12 @@ object OfflineCacheSync {
         val ordered = ids.sortedBy { manifests[it]?.syncedAt ?: 0L }
         val budget = networkBudget(context)
         AppLog.i("CACHE", "清单 ${ids.size} 个，本轮联网检查额度 $budget")
-        var online = budget > 0 && asmr.health().isSuccess
+        var online = false
+        if (budget > 0) {
+            online = ids.map(SourceId::ofId).distinct().any { source ->
+                asmr.health(source).isSuccess
+            }
+        }
         if (!online) NetworkDiagnostics.probe()
         var checks = 0
         var failures = 0
@@ -123,10 +129,20 @@ object OfflineCacheSync {
         }
         val expectsScript = manifest.tracks.any { it.scripts.isNotEmpty() } ||
             library.sharedScripts(manifest.workId).isNotEmpty()
-        val anyLocalScript = ready.any { entity ->
-            entity.scriptPath.isNotBlank() && DownloadStorage.isReadable(context, entity.scriptPath)
+        val scriptedTracks = manifest.tracks.filter { it.scripts.isNotEmpty() }
+        val scriptMissing = if (scriptedTracks.isNotEmpty()) {
+            scriptedTracks.count { track ->
+                val entity = downloads[track.hash]
+                entity?.scriptPath.isNullOrBlank() || !DownloadStorage.isReadable(context, entity.scriptPath)
+            }
+        } else if (expectsScript && ready.none { entity ->
+                entity.scriptPath.isNotBlank() && DownloadStorage.isReadable(context, entity.scriptPath)
+            }
+        ) {
+            1
+        } else {
+            0
         }
-        val scriptMissing = if (expectsScript && !anyLocalScript) 1 else 0
         return CacheStatus(
             workId = manifest.workId,
             expectedTracks = manifest.tracks.size,
@@ -143,6 +159,22 @@ object OfflineCacheSync {
     suspend fun ensureAssets(context: Context, manifest: WorkManifest): Boolean {
         WorkCache.saveMeta(context, manifest.workId, OfflineManifest.metaJson(manifest))
         return ensureCover(context, manifest)
+    }
+
+    suspend fun refresh(context: Context, library: LibraryRepository, workId: Long) {
+        val manifest = OfflineManifest.read(context, workId) ?: return
+        val previous = _status.value[workId]
+        _status.value = _status.value + (
+            workId to verify(context, manifest, library).copy(
+                upstreamChanged = previous?.upstreamChanged ?: false,
+            )
+            )
+    }
+
+    fun markUpstreamSynced(workId: Long) {
+        val current = _status.value[workId] ?: return
+        if (!current.upstreamChanged) return
+        _status.value = _status.value + (workId to current.copy(upstreamChanged = false))
     }
 
     private suspend fun syncWork(
@@ -172,6 +204,15 @@ object OfflineCacheSync {
         val incoming = OfflineManifest.of(remote, audio)
         val changed = current != null && current.upstreamSignature.isNotBlank() &&
             current.upstreamSignature != incoming.upstreamSignature
+        val remoteByHash = remote.tracks.associateBy { it.hash }
+        val coversUpstream = current != null &&
+            current.tracks.map { it.hash }.toSet().containsAll(remoteByHash.keys) &&
+            current.tracks.all { track ->
+                val remoteTrack = remoteByHash[track.hash] ?: return@all false
+                val source = remoteTrack.streamUrl.ifBlank { remoteTrack.downloadUrl }
+                track.sourceUrl == source &&
+                    track.scripts.toSet() == remoteTrack.scripts.map { it.url }.toSet()
+            }
         OfflineManifest.write(context, incoming)
         WorkCache.saveMeta(context, workId, OfflineManifest.metaJson(incoming))
         ensureCover(context, incoming)
@@ -190,7 +231,7 @@ object OfflineCacheSync {
         _status.value = _status.value + (
             workId to base.copy(
                 expectedTracks = incoming.tracks.size,
-                upstreamChanged = changed || base.upstreamChanged,
+                upstreamChanged = changed || (base.upstreamChanged && !coversUpstream),
                 checkedAt = System.currentTimeMillis(),
             )
             )

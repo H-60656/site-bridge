@@ -1,3 +1,111 @@
+## v3.5.59
+
+- 优化本地已下载内容的打开速度：下载项目整行点击不再在主线程逐条做文件可读性过滤，直接按 DONE 记录建队列
+- 本地播放队列在音轨下载记录齐全时跳过远端详情补字幕请求，移除原最多 6 秒的 `withTimeoutOrNull(6000)` 等待；同时去掉多余的按作品下载查询
+- 作品详情页改为并行读取远端详情与离线详情，离线详情先渲染，远端结果后台刷新覆盖；网络失败不再阻塞已下载作品打开
+- 下载项目的字幕可读性统计移到 IO 线程；收藏/历史打开仅在离线清单完整时优先使用本地队列，避免只播放部分下载音轨
+- 行为变化：下载作品没有本地字幕时，不再为播放队列自动联网补取远端字幕
+- 单元测试 148 个全绿；lint 0 error / 37 warning；v3.5.59 APK 已构建
+- 说明：本机无 Android 真机/模拟器，未做首播、详情页打开耗时和播放器首帧的真机基准
+
+## v3.5.58
+
+- 完成一轮全功能静态审查与修复，覆盖数据源、播放、下载、本地库、字幕翻译、设置备份和关键 UI 流程
+- 收藏/历史/离线项目统一按版本组与续播音轨选择，离线项目不再只播第一条记录；续播音轨跨版本时不再错误套用时间点
+- 修复收藏改状态丢失“殿堂”标记、部分下载总数被覆盖、字幕缺失统计失真、上游更新标记残留
+- 下载重试保留 NSFW/字幕/版本组；音频落盘后字幕或元数据失败不再触发重复下载
+- SAF 重新授权后失败任务自动重排；删除整个作品离线内容增加确认，并先取消该项目下载任务
+- 睡眠定时补充播放结束与自动切歌处理；仅 WiFi 下载允许有线网络；下载并发统一钳制 1–3
+- 单元测试 148 个全绿；lint 0 error / 28 warning；v3.5.58 APK 已构建
+- 说明：本机无 Android 真机/模拟器，SAF 授权回调、运行中删除、睡眠定时和缓存补齐的实际播放行为未做真机回归
+
+## v3.5.57
+
+- 版本组改为按音效标签划分，不再把章节文件夹当成版本；“全部播放”和“加入队列”会覆盖同一音效下的所有章节
+- 排序键改为多段整数比较，支持 `1-10`、`CD1 Track 02`、`S01E02`、`第1章/第2集`、日期标题和中文数字
+- `序章/预告` 置前，`终章/后记` 置后，无编号音轨保持原始顺序；编号相同时按标题和音质分数稳定排序
+- `24bit`、`320kbps`、`96kHz` 等音质参数不参与序号提取；远端、缓存、本地导入、离线清单统一重算版本组
+- 单元测试 143 个全绿；lint 0 error / 28 warning；v3.5.57 APK 已构建
+
+## v3.5.56
+
+- 音轨按版本组优先选最高音效，组内按自然序号排列，避免不同版本音轨交错；关闭音质优先后也对整个列表做自然排序
+- 音轨品质优先按 URL/文件扩展名判断，FLAC/WAV 等扩展名不可靠时回退标题与文件夹文本；无SE 版本继续扣分后置
+- 序号识别覆盖中文名后紧跟数字与括号/空格后缀；已用 Moon 真实目录 `/中文音声/婉儿别闹/婉儿夫人` 的 7 个文件验证排序为 1 到 7
+- 首页支持下拉刷新，标题栏增加刷新按钮；刷新后回到列表顶部，刷新期间保留推荐区
+- 已有作品时发生加载错误改为内联错误条，可直接重试；Moon 保留“验证 Moon”入口
+- 空状态增加“重新加载/验证 Moon”操作，不再只能干等
+- 字幕筛选增加“全部字幕”复位；推荐区后增加“作品列表”分区标题
+- 筛选后无结果显示明确空态并提供“清除筛选”；底部分页状态只在需要时出现
+- 单元测试 137 个全绿；lint 0 error / 28 warning；v3.5.56 APK 已构建
+- 说明：本机无 Android 真机/模拟器，音轨排序已用 Moon 真实目录验证名称顺序，但播放器实际续播顺序未做真机回归；首页手势、回顶和视觉排版未做真机回归
+
+## v3.5.55
+
+
+- 真实抓包确认 Moon 的 Cloudflare 挑战只发生在根域 `asmrmoon.com`；同一站点 `www.asmrmoon.com` 的 `/api/fs/list`、`/api/fs/search`、`/api/fs/get` 可直接返回 200 JSON
+- Moon 主接口切换到 `https://www.asmrmoon.com/`，保留 `https://asmrmoon.com/` 作为兼容回退；只有 Cloudflare 挑战才切换，AList 业务错误不误判
+- 新增应用内 Moon 验证页：WebView 加载回退域，完成人机验证后通过 `MoonCookieStore` 把 `cf_clearance` 等 Cookie 共享给 OkHttp
+- 首页 Moon 错误面板和设置页增加“验证 Moon”入口；空状态提示改为先完成站点验证
+- 单元测试 129 个全绿；lint 0 error / 28 warning；v3.5.55 APK 已构建
+- 说明：正常路径依赖 `www` 直连，验证页只处理回退域被挑战的情况；`cf_clearance` 跨 TLS 指纹是否被接受仍需真机复核
+
+## v3.5.54
+
+
+- 按 `asmrmoon.com` 实际使用的 AList 接口重写 Moon 数据源：`/api/fs/list` 列目录、`/api/fs/search` 搜索、`/api/fs/get` 取播放/字幕/封面的 `raw_url`，替换 v3.5.53 推断的 `/api/asmr/*`
+- Moon 目录没有原生数字 ID，新增 `MoonPathIndex` 将作品路径映射为稳定递增序号并持久化；App 仍使用 `Long` 作品 ID，重启后索引不丢失
+- Moon 作品 ID 切换到 `20_000_000_000L` 起始的序号命名空间，避免旧 Moon ID 与新目录序号撞车；音轨 hash 改为 `moon_` + SHA-256 前缀，跨来源缓存和字幕不再串用
+- 首页按 Moon 根分类逐页聚合，搜索按 AList 目录/文件结果去重；详情递归扫描作品目录，音频、`.lrc`/`.srt` 字幕、封面分别解析
+- 资源站切换竞态修复：首页、搜索、推荐、通道检测、离线同步都显式传入当前 `SourceId`，不再在异步方法内部重新读取可能已变化的 DataStore
+- Moon 遇到 Cloudflare 人机验证时返回明确提示，不再把验证 HTML 当接口数据解析；应用不绕过验证
+- 单元测试 128 个全绿；lint 0 error / 21 warning
+- 已知限制：本机 IP 访问 `asmrmoon.com/api/fs/list` 被 Cloudflare 403 拦截，未取得真实 JSON；接口结构依据开源客户端 WeAsmr 的 AList 请求代码与另一 AList 实例响应确认，仍需可验证网络或真机复核
+
+## v3.5.53
+
+- 新增 ASMR Moon 资源站（`asmrmoon.com`），使用独立 ID 命名空间，避免与 ASMR.one、Hentai 同号作品在详情、缓存、书签和下载中冲突
+- 首页与搜索按当前资源站独立加载；设置页切换来源时清空旧列表、旧分页和旧错误，搜索有已提交关键词时自动在新来源重跑
+- 搜索历史改为按资源站分别保存，切换来源后最近搜索同步切换；备份兼容旧版全局搜索历史
+- Moon 音轨节点缺少 `work` 时继承作品根 ID，播放、下载和字幕不再退化为 `workId=0`
+- Moon 封面、播放、下载与字幕统一补充站点 `Referer`；封面本地缓存优先使用 Moon 命名空间 ID，避免跨来源串图
+- 分页总数未知时继续加载到空页，不再把 `totalCount=0` 误判为末页
+- “检测当前通道”按当前来源检测；Moon 被 Cloudflare 人机验证拦截时显示明确降级提示，不绕过验证
+- 单元测试 125 个全绿；lint 0 error / 21 warning
+- 已知限制：Moon 的真实业务接口尚未抓包确认，当前接口路径为兼容性推断
+
+## v3.5.52
+
+- 系统级悬浮歌词改为优先使用播放页当前选中的字幕，并用媒体 ID 隔离缓存；切换音轨或重新渲染时不再沿用旧字幕
+- 字幕翻译标签区分「中文译文」与繁体转简体的「已转简体」，部分翻译、完整翻译和翻译失败状态不再混用后缀
+- 系统悬浮歌词支持后台预翻译缓存；英文/日文字幕在 App 未打开时也能显示中文译文
+- 字幕面板新增跟随播放开关、当前字幕选项高亮、字号/透明度/颜色样式预览，以及 A-B 循环下点击跳转的提示
+- 字幕解析补齐 SRT 纯数字正文、HTML `<br>` 换行、数字与十六进制实体、LRC `[offset]`、乱序 cue 排序和半角片假名识别；LRC 空文本不再生成空 cue
+- 字幕时间戳宽度适配小时级时长；系统悬浮歌词按当前屏幕宽度重算最大宽度，并限制在屏幕范围内，深色字幕自动使用浅色描边
+- 设置页字号 12–28sp、背景不透明度 0.2–1、悬浮歌词横纵位置的持久化边界与界面滑杆统一，横向位置明确 0 为居中
+- 渲染任务改为可取消，切换字幕或音轨会取消上一轮加载与翻译，避免旧结果回写和无效网络请求
+- 单元测试 120 个全绿；lint 0 error / 21 warning
+
+## v3.5.51
+
+- 备份与恢复纳入单曲书签：导出按媒体 ID 保存，导入按 `createdAt` 去重合并，单曲仍限制 100 条；备份 schema 保持 3，旧版仍可读取并忽略新字段
+- 设置页收听统计增加近 7 天柱状图，打开设置页时每 5 秒刷新一次
+- 书签列表监听书签存储变更，备份导入后当前音轨的书签立即刷新，无需切歌
+- 书签面板在 A-B 循环生效时提示区间外跳转会被拉回 A 点
+
+## v3.5.50
+
+- 新增播放音频增强：音量增益 0–12 dB，均衡预设关闭/低音增强/人声清晰/夜间柔和，设置页即时生效，播放服务随 audio session 重建效果器
+- 新增单曲书签：播放页可添加、跳转、删除时间点书签，按媒体 ID 持久化，单曲最多保留 100 条
+- 新增收听统计：后台按实际播放时间累计总时长与当日时长，设置页「数据」展示
+- 音频效果不支持或设置失败时自动跳过并写日志，不阻断播放
+
+## v3.5.49
+
+- 新增 A-B 循环：播放页标记 A/B 点，最短 1 秒，200ms 检查回跳，切歌/服务断开自动清除
+- 字幕面板每句增加时间戳，点击按「句首时间 - 字幕偏移」跳转
+- 新增 `AbLoopRange` 与边界测试，单元测试 92 个全绿
+
 ## v3.5.27
 
 - 详情页不再依赖下载状态：未下载作品在打开详情时也会读取已持久化的元数据译文并触发翻译
@@ -480,14 +588,18 @@ Kotlin/OkHttp 实现直接访问上游，不需要在电脑上另外跑 Python �
 
 | 模块 | 说明 |
 | --- | --- |
-| 浏览 | 首页双列瀑布流，分页加载，NSFW 封面可模糊 |
-| 搜索 | 关键词搜索 + 最近搜索记录 |
-| 详情 | 封面渐变头图、标签/声优/社团、按文件夹（WAV / 无SE 等）筛选音轨 |
+| 数据源 | 三个资源站可在设置页切换：ASMR.one（内置 ECH 直连）、ASMR Hentai（`newapi.asmrhentai.net`）、ASMR Moon（`asmrmoon.com` 的 AList 接口，需应用内过人机验证）；三者作品 ID 分属不同命名空间，缓存、书签、下载互不串号 |
+| 浏览 | 首页双列瀑布流，分页加载，NSFW 封面可模糊，下拉刷新 |
+| 搜索 | 关键词搜索 + 按数据源分别保存的最近搜索记录 |
+| 详情 | 封面渐变头图、标签/声优/社团、按版本组（音效标签）分组，可筛选音轨 |
 | 后台播放 | `MediaSessionService`，通知栏控制、锁屏控制、耳机线控、音频焦点 |
-| 收藏 / 历史 | Room 落库，历史记录播放进度，可续播 |
-| 离线下载 | 前台 `dataSync` 服务流式下载，`.part` 临时文件，通知栏进度，下载完成自动优先本地播放 |
+| 收藏 / 历史 | Room 落库，历史记录播放进度，可续播；已下载作品优先走本地 |
+| 离线下载 | 前台 `dataSync` 服务流式下载，`.part` 临时文件，通知栏进度，下载完成自动优先本地播放，可限「仅 WiFi / 有线」 |
 | 睡眠定时 | 15/30/45/60 分钟，播完当前音轨停止，可 6 秒音量淡出 |
-| 播放控制 | 0.5×–2.0× 倍速、单曲/列表循环、随机、队列面板、进度拖动 |
+| 播放控制 | 0.5×–2.0× 倍速、单曲/列表循环、随机、队列面板、进度拖动、A-B 循环 |
+| 音效 | 音量增益 0–12 dB 与低音增强/人声清晰/夜间柔和预设，随 audio session 重建效果器 |
+| 字幕 / 翻译 | 台本与字幕按时间轴高亮；在线翻译（OpenAI 兼容 / DeepL / 百度 / Google）与随包的 Bergamot 离线引擎（ja→en→zh），支持系统级悬浮歌词 |
+| 书签 / 统计 | 单曲最多 100 个时间点书签；后台按实际播放时间累计总时长与当日时长，设置页看近 7 天柱状图 |
 
 ---
 
@@ -507,8 +619,11 @@ app/src/main/cpp/
 app/src/main/java/com/asmr/player/data/remote/
 ├── EchNative.kt            # JNI 声明（open/status/header/read/close）
 ├── EchTunnel.kt            # 本地回环代理 + ECHConfigList 获取与缓存
-├── Upstream.kt             # Cloudflare 节点 IP 池
+├── Upstream.kt             # Cloudflare 节点 IP 池 + 三源 Referer
 ├── AsmrBridge.kt           # 接口调用（走隧道）
+├── AsmrHentaiSource.kt     # asmrhentai.net 直连数据源
+├── AsmrMoonSource.kt       # asmrmoon.com 的 AList 接口数据源
+├── MoonCookieStore.kt      # 人机验证后的 cf_clearance 共享给 OkHttp
 ├── SourceRouter.kt         # 内置通道优先 + 备用接口并行
 └── Network.kt              # BaseUrl / ApiUrls
 ```
@@ -568,6 +683,10 @@ Repository → OkHttp / ExoPlayer / Coil
 8. **明文只留本机回环**：`res/xml/network_security_config.xml` 是 base 全禁 + 仅放行
    `127.0.0.1` / `localhost`，`AndroidManifest.xml` 里 `usesCleartextTraffic="false"`。
    备用接口必须是 `https://`，局域网纯 HTTP 自建服务不支持。
+9. **三个资源站各有一套接口**：ASMR.one 走 ECH 隧道，Hentai 走 `newapi.asmrhentai.net` 直连，
+   Moon 走 `asmrmoon.com` 的 AList 接口。Moon 在根域上会弹 Cloudflare 人机验证，App 只提供
+   应用内验证页（`MoonVerifyActivity`）把人做完的 `cf_clearance` 转给 OkHttp，不绕过验证；
+   未验证时首页与搜索只显示降级提示。
 
 ---
 
@@ -612,20 +731,20 @@ AsmrPlayer/
 │   ├── AsmrApp.kt                 # Application：DataStore / Room / 仓库 / Coil ImageLoader
 │   ├── MainActivity.kt            # 启动页、沉浸式状态栏、通知权限
 │   ├── data/
-│   │   ├── remote/                # 内置接口层（见上）
-│   │   ├── prefs/SettingsStore.kt # DataStore：备用接口地址、模糊开关、倍速、循环模式
-│   │   ├── local/                 # Room：收藏 / 历史 / 下载 / 元数据译文
+│   │   ├── remote/                # 内置接口层（ECH / Hentai / Moon 三个数据源）
+│   │   ├── prefs/SettingsStore.kt # DataStore：备用接口地址、音效、倍速、循环模式
+│   │   ├── local/                 # Room：收藏 / 历史 / 下载 / 书签 / 收听统计 / 元数据译文
 │   │   ├── translate/             # 在线翻译 + BergamotEngine 离线引擎
 │   │   └── repo/                  # AsmrRepository（直连+备用） / LibraryRepository
-│   ├── domain/                    # WorkItem / AudioTrack / WorkDetail / 错误文案
-│   ├── player/                    # PlaybackService、MediaController 封装、睡眠定时、队列
+│   ├── domain/                    # WorkItem / AudioTrack / WorkDetail / SourceId / 错误文案
+│   ├── player/                    # PlaybackService、MediaController 封装、睡眠定时、队列、A-B 循环
 │   ├── download/                  # 下载服务与文件命名
 │   └── ui/
 │       ├── nav/AppRoot.kt         # 底部四 tab + MiniPlayer + 路由
-│       ├── screens/               # home / search / detail / player / library / settings
+│       ├── screens/               # home / search / detail / player / library / settings / moon
 │       ├── components/            # 封面、作品卡、音轨行、MiniPlayer…
 │       └── theme/                 # 深色 Material3，珊瑚色主色 #FF9E80
-├── app/src/main/res/              # 图标、启动主题、FileProvider 路径
+├── app/src/main/res/              # 图标、启动主题、FileProvider 路径、network_security_config
 ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 └── gradle/wrapper/
 ```
@@ -636,11 +755,13 @@ AsmrPlayer/
 
 | 权限 | 用途 |
 | --- | --- |
-| INTERNET / ACCESS_NETWORK_STATE | 访问上游接口与音频流 |
+| INTERNET / ACCESS_NETWORK_STATE | 访问上游接口与音频流；判断当前是否 WiFi / 有线以支持「仅 WiFi 下载」 |
 | FOREGROUND_SERVICE + MEDIA_PLAYBACK | 后台播放 |
 | FOREGROUND_SERVICE_DATA_SYNC | 离线下载 |
 | POST_NOTIFICATIONS | 播放/下载通知（Android 13+ 运行时申请） |
 | WAKE_LOCK | 熄屏继续播放 |
+| READ_MEDIA_AUDIO / READ_EXTERNAL_STORAGE(≤32) | 从本地导入音轨与字幕 |
+| SYSTEM_ALERT_WINDOW | 系统级悬浮歌词（可选，需用户在系统设置里授权） |
 
 ---
 

@@ -37,6 +37,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.screens.moon.MoonVerifyActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:theme="@style/Theme.AsmrPlayer" />
+
         <service
             android:name=".player.PlaybackService"
             android:exported="false"

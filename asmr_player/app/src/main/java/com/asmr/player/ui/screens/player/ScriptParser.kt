@@ -12,8 +12,9 @@ object ScriptParser {
 
     private val SIMPLIFIED = "这们说时来后发体爱声双苏让觉见过还听话对开关门问间样点动实电脑欢乐头脸温软绵".toCharArray()
     private val TRADITIONAL = "這們說時來後發體愛聲雙蘇讓覺見過還聽話對開關門問間樣點動實電腦歡樂頭臉溫軟綿".toCharArray()
-    private val KANA = Regex("[\\u3040-\\u30ff]")
+    private val KANA = Regex("[\\u3040-\\u30ff\\uff66-\\uff9f]")
     private val JP_PARTICLES = "のをはがにでとへ"
+    private val HTML_BREAK = Regex("<br\\b[^>]*>", RegexOption.IGNORE_CASE)
     private val HTML_TAG = Regex("<[^>]+>")
     private val TIMING = Regex("\\d{1,2}:\\d{2}(?::\\d{2})?[.,]\\d{1,3}")
 
@@ -25,7 +26,10 @@ object ScriptParser {
         )
         val kana = KANA.findAll(body).count()
         val cjk = body.count { it.code in 0x4E00..0x9FFF }
-        if (cjk == 0) return if (body.count { it.isLetter() } > 20) ScriptLanguage.EN else ScriptLanguage.UNKNOWN
+        if (cjk == 0) {
+            if (kana > 0) return ScriptLanguage.JA
+            return if (body.count { it.isLetter() } > 0) ScriptLanguage.EN else ScriptLanguage.UNKNOWN
+        }
         val particles = body.count { it in JP_PARTICLES }
         if (kana > 0 && (kana * 4 >= cjk || particles >= 2)) return ScriptLanguage.JA
         val hans = SIMPLIFIED.count { body.contains(it) }
@@ -40,6 +44,8 @@ object ScriptParser {
     private val FULL_TIME = Regex("(\\d{1,2}):(\\d{2}):(\\d{2})[,.](\\d{1,3})")
     private val SHORT_TIME = Regex("(\\d{1,2}):(\\d{2})[,.](\\d{1,3})")
     private val LRC_TIME = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?\\]")
+    private val LRC_OFFSET = Regex("\\[offset:\\s*([+-]?\\d+)\\s*\\]", RegexOption.IGNORE_CASE)
+    private val NUMERIC_ENTITY = Regex("&#(x?)([0-9a-fA-F]+);")
 
     fun parse(raw: String): List<Cue> {
         val text = raw.replace("\r\n", "\n").replace('\r', '\n')
@@ -48,12 +54,16 @@ object ScriptParser {
             srt.isNotEmpty() -> srt
             else -> parseLrc(text).ifEmpty { parseAss(text) }
         }
-        return simplify(cues, text)
+        return simplify(cues, text).sortedBy { it.startMs }
     }
 
     fun toSrt(cues: List<Cue>): String = cues.joinToString("\n\n") { cue ->
-        "${srtTime(cue.startMs)} --> ${srtTime(cue.endMs)}\n${cue.text}"
+        "${srtTime(cue.startMs)} --> ${srtTime(cue.endMs)}\n${srtBody(cue.text)}"
     }
+
+    private fun srtBody(text: String): String = text.lines()
+        .filter { it.isNotBlank() }
+        .joinToString("\n")
 
     private fun srtTime(millis: Long): String {
         val hour = millis / 3_600_000
@@ -102,7 +112,9 @@ object ScriptParser {
                     line.trimStart().startsWith("STYLE") ||
                     line.trimStart().startsWith("REGION")
                 ) break
-                if (line.trim().toIntOrNull() != null &&
+                if (bodyEnd > index + 1 &&
+                    lines[bodyEnd - 1].isBlank() &&
+                    line.trim().toIntOrNull() != null &&
                     lines.getOrNull(bodyEnd + 1)?.contains("-->") == true
                 ) break
                 bodyEnd++
@@ -127,18 +139,34 @@ object ScriptParser {
         return out.toString()
     }
 
-    private fun cleanText(value: String): String = stripAss(value)
-        .replace(HTML_TAG, "")
-        .replace("\\N", "\n")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
+    private fun cleanText(value: String): String = decodeEntities(
+        stripAss(value)
+            .replace(HTML_BREAK, "\n")
+            .replace(HTML_TAG, "")
+            .replace("\\N", "\n")
+            .replace("\\n", "\n"),
+    )
         .lines()
         .joinToString("\n") { it.trim() }
         .trim()
+
+    private fun decodeEntities(value: String): String = NUMERIC_ENTITY.replace(
+        value
+            .replace("&nbsp;", " ")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&#39;", "'"),
+    ) { match ->
+        val radix = if (match.groupValues[1].isNotEmpty()) 16 else 10
+        val code = match.groupValues[2].toIntOrNull(radix)
+        if (code != null && Character.isValidCodePoint(code)) {
+            String(Character.toChars(code))
+        } else {
+            match.value
+        }
+    }.replace("&amp;", "&")
 
     private fun srtMillis(value: String): Long? {
         val full = FULL_TIME.find(value)
@@ -199,15 +227,19 @@ object ScriptParser {
 
     private fun parseLrc(text: String): List<Cue> {
         val entries = mutableListOf<Pair<Long, String>>()
+        val offsetMs = LRC_OFFSET.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         text.lines().forEach { line ->
             val matches = LRC_TIME.findAll(line).toList()
             if (matches.isEmpty()) return@forEach
             // 多时间戳行（[00:12.00][00:45.00]chorus）共用同一段歌词，
             // 文本必须从最后一个时间戳之后开始截取；每个时间戳各生成一条 cue。
             val content = line.substring(matches.last().range.last + 1).trim()
+            if (content.isBlank()) return@forEach
             matches.forEach { match ->
                 val (m, s, ms) = match.destructured
-                entries += (m.toLong() * 60_000 + s.toLong() * 1_000 + fraction(ms)) to content
+                val start = (m.toLong() * 60_000 + s.toLong() * 1_000 + fraction(ms) + offsetMs)
+                    .coerceAtLeast(0L)
+                entries += start to content
             }
         }
         val sorted = entries.sortedBy { it.first }

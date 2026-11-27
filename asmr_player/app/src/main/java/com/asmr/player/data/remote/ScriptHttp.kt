@@ -48,12 +48,15 @@ object ScriptHttp {
     }
 
     private fun read(url: String): String {
-        val request = Request.Builder()
+        val host = hostOf(url).orEmpty()
+        val builder = Request.Builder()
             .url(EchTunnel.wrap(url))
             .header("Accept", "text/plain,*/*")
             .header("User-Agent", USER_AGENT)
-            .build()
-        Upstream.api.newCall(request).execute().use { response ->
+        if (host.endsWith("asmrmoon.com")) {
+            builder.header("Referer", "https://asmrmoon.com/")
+        }
+        Upstream.api.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) throw UpstreamHttpException(response.code)
             val bytes = response.body?.bytes() ?: throw IllegalStateException("字幕内容为空")
             return ScriptTextDecoder.decode(bytes, response.header("Content-Type"))

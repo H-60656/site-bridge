@@ -51,8 +51,13 @@ data class PlayerUiState(
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val queue: List<QueueEntry> = emptyList(),
     val currentIndex: Int = 0,
+    val abStartMs: Long = -1L,
+    val abEndMs: Long = -1L,
     val error: String? = null,
-)
+) {
+    val abLoopActive: Boolean
+        get() = AbLoopRange(abStartMs, abEndMs).valid
+}
 
 object PlayerConnection {
 
@@ -71,8 +76,14 @@ object PlayerConnection {
     private var playRetries = 0
     private var reconnectJob: Job? = null
     private var retryJob: Job? = null
+    private var abStartMs = -1L
+    private var abEndMs = -1L
 
     private val listener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            clearAbLoop()
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) playRetries = 0
         }
@@ -179,7 +190,7 @@ object PlayerConnection {
         if (ticker?.isActive == true) return
         ticker = scope.launch {
             while (isActive) {
-                delay(400L)
+                delay(if (_state.value.abLoopActive) 200L else 400L)
                 val current = controller
                 if (current == null || !current.isConnected) {
                     val wasPlaying = _state.value.mediaId != null
@@ -191,16 +202,24 @@ object PlayerConnection {
                     lastError = null
                     cachedQueue = emptyList()
                     cachedIndex = -1
+                    abStartMs = -1L
+                    abEndMs = -1L
                     _state.value = PlayerUiState()
                     if (wasPlaying) {
                         appContext?.let { scheduleReconnect(it) }
                     }
                     break
                 }
+                val range = AbLoopRange(abStartMs, abEndMs)
+                var position = current.currentPosition.coerceAtLeast(0L)
+                if (current.isPlaying && range.shouldLoop(position)) {
+                    current.seekTo(range.startMs)
+                    position = range.startMs
+                }
                 val duration = current.duration
                 _state.update {
                     it.copy(
-                        positionMs = current.currentPosition.coerceAtLeast(0L),
+                        positionMs = position,
                         durationMs = if (duration > 0) duration else it.durationMs,
                         isPlaying = current.isPlaying,
                         isBuffering = current.playbackState == Player.STATE_BUFFERING,
@@ -260,6 +279,8 @@ object PlayerConnection {
             repeatMode = player.repeatMode,
             queue = queue,
             currentIndex = index,
+            abStartMs = abStartMs,
+            abEndMs = abEndMs,
             // 播放错误要一直保留到用户处理，否则下一次事件（含 ticker）就会把提示抹掉。
             error = lastError,
         )
@@ -298,6 +319,7 @@ object PlayerConnection {
         mediaController.setMediaItems(items, index, startPositionMs.coerceAtLeast(0L))
         mediaController.prepare()
         mediaController.play()
+        QueueSubtitlePrefetcher.prefetch(items, index)
     }
 
     suspend fun togglePlay() {
@@ -346,6 +368,7 @@ object PlayerConnection {
             mediaController.setMediaItems(items, 0, 0L)
             mediaController.playWhenReady = false
             mediaController.prepare()
+            QueueSubtitlePrefetcher.prefetch(items, 0)
             return 0
         }
         val insert = if (playNext) {
@@ -355,6 +378,7 @@ object PlayerConnection {
         }
         mediaController.addMediaItems(insert, items)
         if (mediaController.playbackState == Player.STATE_IDLE) mediaController.prepare()
+        QueueSubtitlePrefetcher.prefetch(items)
         return insert
     }
 
@@ -387,6 +411,40 @@ object PlayerConnection {
 
     suspend fun setRepeatMode(mode: Int) {
         awaitController()?.repeatMode = mode
+    }
+
+    suspend fun setAbStart(positionMs: Long) {
+        val duration = controller?.duration ?: 0L
+        val maxStart = if (duration > 0) (duration - AbLoopRange.MIN_SPAN_MS).coerceAtLeast(0L) else Long.MAX_VALUE
+        abStartMs = positionMs.coerceIn(0L, maxStart)
+        if (abEndMs < abStartMs + AbLoopRange.MIN_SPAN_MS) {
+            abEndMs = -1L
+        }
+        publishAbLoop()
+    }
+
+    suspend fun setAbEnd(positionMs: Long) {
+        if (abStartMs < 0L) return
+        val duration = controller?.duration ?: 0L
+        val minEnd = abStartMs + AbLoopRange.MIN_SPAN_MS
+        var end = positionMs.coerceAtLeast(minEnd)
+        if (duration > 0) {
+            end = end.coerceAtMost(duration)
+        }
+        if (end - abStartMs < AbLoopRange.MIN_SPAN_MS) return
+        abEndMs = end
+        publishAbLoop()
+    }
+
+    fun clearAbLoop() {
+        if (abStartMs < 0L && abEndMs < 0L) return
+        abStartMs = -1L
+        abEndMs = -1L
+        publishAbLoop()
+    }
+
+    private fun publishAbLoop() {
+        _state.update { it.copy(abStartMs = abStartMs, abEndMs = abEndMs) }
     }
 
     suspend fun setShuffle(enabled: Boolean) {

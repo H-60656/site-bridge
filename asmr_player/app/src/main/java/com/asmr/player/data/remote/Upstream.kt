@@ -50,6 +50,7 @@ object Upstream {
         OkHttpClient.Builder()
             .dispatcher(dispatcher())
             .addInterceptor(TunnelGuard.GuardInterceptor())
+            .cookieJar(MoonCookieStore)
             .dns(PinnedDns())
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
@@ -63,19 +64,29 @@ object Upstream {
         OkHttpClient.Builder()
             .dispatcher(dispatcher())
             .addInterceptor(TunnelGuard.GuardInterceptor())
+            .cookieJar(MoonCookieStore)
             .addInterceptor { chain ->
                 val request = chain.request()
-                if (request.url.host.endsWith("asmrhentai.net")) {
-                    val builder = request.newBuilder().header("Referer", "https://asmrhentai.net/")
-                    if (request.method == "GET" &&
-                        request.url.encodedPath.endsWith(".opus") &&
-                        request.header("Range") == null
-                    ) {
-                        builder.header("Range", "bytes=0-")
+                when {
+                    request.url.host.endsWith("asmrhentai.net") -> {
+                        val builder = request.newBuilder().header("Referer", "https://asmrhentai.net/")
+                        if (request.method == "GET" &&
+                            request.url.encodedPath.endsWith(".opus") &&
+                            request.header("Range") == null
+                        ) {
+                            builder.header("Range", "bytes=0-")
+                        }
+                        chain.proceed(builder.build())
                     }
-                    chain.proceed(builder.build())
-                } else {
-                    chain.proceed(request)
+
+                    request.url.host.endsWith("asmrmoon.com") -> {
+                        val builder = request.newBuilder()
+                            .header("Referer", "https://asmrmoon.com/")
+                            .header("Accept", "image/avif,image/webp,image/*,audio/*,*/*;q=0.8")
+                        chain.proceed(builder.build())
+                    }
+
+                    else -> chain.proceed(request)
                 }
             }
             .dns(PinnedDns())

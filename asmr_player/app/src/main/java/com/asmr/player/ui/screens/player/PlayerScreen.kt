@@ -1,6 +1,7 @@
 package com.asmr.player.ui.screens.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -63,16 +65,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asmr.player.data.local.FavoriteStatus
+import com.asmr.player.data.local.TrackBookmark
 import com.asmr.player.ui.LocalApp
 import kotlinx.coroutines.launch
 import com.asmr.player.player.PlayerUiState
@@ -87,7 +89,7 @@ import com.asmr.player.player.LanguageVersionAdvisor
 import com.asmr.player.ui.theme.TextSecondary
 import com.asmr.player.util.formatSpeed
 
-private enum class PlayerSheet { SPEED, SLEEP, QUEUE, SCRIPT }
+private enum class PlayerSheet { SPEED, SLEEP, QUEUE, SCRIPT, AB, BOOKMARKS }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -109,7 +111,10 @@ fun PlayerScreen(
     val scriptState by viewModel.script.collectAsStateWithLifecycle()
     val subtitleTimingOffset by viewModel.subtitleTimingOffset.collectAsStateWithLifecycle()
     val scriptOptions by viewModel.options.collectAsStateWithLifecycle()
-    val hasScript = state.scripts.isNotEmpty() || scriptState.text.isNotBlank()
+    val bookmarks by viewModel.bookmarkState.collectAsStateWithLifecycle(emptyList())
+    val hasScriptCandidates = state.scripts.isNotEmpty()
+    val hasLoadedScript = scriptState.text.isNotBlank()
+    val hasScript = hasScriptCandidates || hasLoadedScript
     val languageRecommendation by viewModel.languageRecommendation.collectAsStateWithLifecycle()
     val library = LocalApp.current.library
     val favorites by library.favorites.collectAsStateWithLifecycle(emptyList())
@@ -451,7 +456,10 @@ fun PlayerScreen(
                         ) {
                             Text(
                                 text = lyric,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = subtitleSize.sp),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = subtitleSize.sp,
+                                    shadow = subtitleShadow(subtitleColor),
+                                ),
                                 color = Color(subtitleColor or 0xFF000000.toInt()),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -476,6 +484,22 @@ fun PlayerScreen(
                     onClick = { sheet = PlayerSheet.SPEED },
                 )
                 PlayerPill(
+                    text = if (state.abLoopActive) {
+                        "A-B ${formatMillis(state.abStartMs)}–${formatMillis(state.abEndMs)}"
+                    } else {
+                        "A-B 循环"
+                    },
+                    icon = Icons.Rounded.Repeat,
+                    active = state.abLoopActive,
+                    onClick = { sheet = PlayerSheet.AB },
+                )
+                PlayerPill(
+                    text = if (bookmarks.isEmpty()) "书签" else "书签 ${bookmarks.size}",
+                    icon = Icons.Rounded.Bookmark,
+                    active = bookmarks.isNotEmpty(),
+                    onClick = { sheet = PlayerSheet.BOOKMARKS },
+                )
+                PlayerPill(
                     text = if (sleep.active) sleepLabel(sleep) else "睡眠定时",
                     icon = Icons.Rounded.Bedtime,
                     active = sleep.active,
@@ -484,11 +508,13 @@ fun PlayerScreen(
                 PlayerPill(
                     text = when {
                         scriptState.translating -> "翻译中"
-                        hasScript -> "有字幕"
+                        scriptState.loading -> "字幕加载中"
+                        hasLoadedScript -> "有字幕"
+                        hasScriptCandidates -> "字幕不可用"
                         else -> "无字幕"
                     },
                     icon = Icons.Rounded.ClosedCaption,
-                    active = scriptState.text.isNotBlank(),
+                    active = hasLoadedScript || scriptState.loading,
                     onClick = { if (hasScript) sheet = PlayerSheet.SCRIPT },
                 )
                 PlayerPill(
@@ -515,6 +541,26 @@ fun PlayerScreen(
     }
 
     when (sheet) {
+        PlayerSheet.AB -> AbLoopSheet(
+            state = state,
+            positionMs = state.positionMs,
+            onMarkStart = viewModel::markAbStart,
+            onMarkEnd = viewModel::markAbEnd,
+            onClear = viewModel::clearAbLoop,
+            onDismiss = { sheet = null },
+        )
+        PlayerSheet.BOOKMARKS -> BookmarkSheet(
+            bookmarks = bookmarks,
+            positionMs = state.positionMs,
+            abLoopActive = state.abLoopActive,
+            onAdd = viewModel::addBookmark,
+            onSeek = {
+                viewModel.seekBookmark(it)
+                sheet = null
+            },
+            onRemove = viewModel::removeBookmark,
+            onDismiss = { sheet = null },
+        )
         PlayerSheet.SPEED -> SpeedSheet(
             current = state.speed,
             onSelect = {
@@ -543,9 +589,16 @@ fun PlayerScreen(
         PlayerSheet.SCRIPT -> ScriptSheet(
             state = scriptState,
             positionMs = state.positionMs,
+            abLoopActive = state.abLoopActive,
             subtitleTimingOffset = subtitleTimingOffset,
+            subtitleSize = subtitleSize,
+            subtitleAlpha = subtitleAlpha,
+            subtitleColor = subtitleColor,
             options = scriptOptions,
             onSelectScript = viewModel::selectScript,
+            onSeek = { cueStart ->
+                viewModel.seekTo((cueStart - subtitleTimingOffset).coerceAtLeast(0L))
+            },
             onRetry = viewModel::retryScript,
             onOffset = { viewModel.adjustSubtitleTimingOffset(it) },
             onSize = { viewModel.adjustSubtitleSize(it) },
@@ -597,6 +650,192 @@ private fun PlayerPill(
                 style = MaterialTheme.typography.labelLarge,
                 color = if (active) Coral else TextSecondary,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BookmarkSheet(
+    bookmarks: List<TrackBookmark>,
+    positionMs: Long,
+    abLoopActive: Boolean,
+    onAdd: () -> Unit,
+    onSeek: (TrackBookmark) -> Unit,
+    onRemove: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Ink,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Text(
+                text = "书签",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "记录值得回听的段落。书签只保存时间点，不复制音频。",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+            if (abLoopActive) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "A-B 循环生效中：跳转到区间外的书签会在下一次检查时被拉回 A 点。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Coral,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            SubtitleChip("添加书签 · ${formatMillis(positionMs)}") { onAdd() }
+            Spacer(Modifier.height(10.dp))
+            if (bookmarks.isEmpty()) {
+                Text(
+                    text = "当前音轨还没有书签。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+            } else {
+                LazyColumn(modifier = Modifier.height(420.dp)) {
+                    itemsIndexed(bookmarks) { _, bookmark ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSeek(bookmark) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = formatMillis(bookmark.positionMs),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Coral,
+                                modifier = Modifier.width(76.dp),
+                            )
+                            Text(
+                                text = bookmark.label.ifBlank { "书签" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { onRemove(bookmark.createdAt) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除书签",
+                                    tint = TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AbLoopSheet(
+    state: PlayerUiState,
+    positionMs: Long,
+    onMarkStart: () -> Unit,
+    onMarkEnd: () -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Ink,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Text(
+                text = "A-B 循环",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "把一段触发音或耳语反复播放。B 必须晚于 A 至少 1 秒，切歌后会自动关闭。",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "当前 ${formatMillis(positionMs)}",
+                style = MaterialTheme.typography.labelLarge,
+                color = Coral,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = InkCard,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("A 起点", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(
+                            text = if (state.abStartMs >= 0) formatMillis(state.abStartMs) else "未设置",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (state.abStartMs >= 0) Coral else TextSecondary,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = InkCard,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("B 终点", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(
+                            text = if (state.abEndMs >= 0) formatMillis(state.abEndMs) else "未设置",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (state.abEndMs >= 0) Coral else TextSecondary,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(onClick = onMarkStart, enabled = state.durationMs > 0) {
+                    Text("A = 当前")
+                }
+                TextButton(
+                    onClick = onMarkEnd,
+                    enabled = state.abStartMs >= 0 && state.durationMs > 0,
+                ) {
+                    Text("B = 当前")
+                }
+                if (state.abStartMs >= 0) {
+                    TextButton(onClick = onClear) {
+                        Text("清除", color = TextSecondary)
+                    }
+                }
+            }
+            Text(
+                text = if (state.abLoopActive) {
+                    "循环中 ${formatMillis(state.abStartMs)} – ${formatMillis(state.abEndMs)}"
+                } else {
+                    "先播放到起点，点“A = 当前”；再播放到终点，点“B = 当前”。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.abLoopActive) Coral else TextSecondary,
+            )
+            Spacer(Modifier.height(20.dp))
         }
     }
 }
@@ -857,17 +1096,32 @@ private fun QueueSheet(
 }
 
 @Composable
-private fun SubtitleChip(text: String, onClick: () -> Unit) {
+private fun SubtitleChip(text: String, active: Boolean = false, onClick: () -> Unit) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
         color = Coral,
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(InkCard)
+            .background(if (active) Coral.copy(alpha = 0.18f) else InkCard)
+            .border(
+                width = 1.dp,
+                color = if (active) Coral.copy(alpha = 0.6f) else Color.Transparent,
+                shape = RoundedCornerShape(10.dp),
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     )
+}
+
+private fun subtitleShadow(color: Int): Shadow {
+    val argb = color or 0xFF000000.toInt()
+    val red = (argb shr 16 and 0xFF) / 255f
+    val green = (argb shr 8 and 0xFF) / 255f
+    val blue = (argb and 0xFF) / 255f
+    val luminance = red * 0.299f + green * 0.587f + blue * 0.114f
+    val outline = if (luminance < 0.35f) Color.White else Color.Black
+    return Shadow(color = outline.copy(alpha = 0.55f), blurRadius = 6f)
 }
 
 private fun sleepLabel(sleep: SleepState): String =
@@ -893,9 +1147,14 @@ private fun translationStatusText(state: ScriptUiState): String {
 private fun ScriptSheet(
     state: ScriptUiState,
     positionMs: Long,
+    abLoopActive: Boolean,
     subtitleTimingOffset: Int,
+    subtitleSize: Float,
+    subtitleAlpha: Float,
+    subtitleColor: Int,
     options: List<ScriptOption>,
     onSelectScript: (String) -> Unit,
+    onSeek: (Long) -> Unit,
     onRetry: () -> Unit,
     onOffset: (Int) -> Unit,
     onSize: (Float) -> Unit,
@@ -908,9 +1167,17 @@ private fun ScriptSheet(
     val current = remember(cues, positionMs, subtitleTimingOffset) {
         SubtitleTimeline.activeIndex(cues, positionMs, subtitleTimingOffset)
     }
+    var follow by remember { mutableStateOf(true) }
+    val plainText = remember(state.text, state.language) {
+        if (state.language.startsWith("日文") || state.language.startsWith("英文")) {
+            state.text
+        } else {
+            ChineseScript.toSimplified(state.text)
+        }
+    }
 
-    LaunchedEffect(current) {
-        if (current >= 0) listState.animateScrollToItem(current)
+    LaunchedEffect(current, follow) {
+        if (follow && current >= 0) listState.animateScrollToItem(current)
     }
 
     ModalBottomSheet(
@@ -920,7 +1187,11 @@ private fun ScriptSheet(
     ) {
         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(
-                text = if (state.language.isBlank()) "字幕" else "字幕 · ${state.language}",
+                text = when {
+                    state.language.isBlank() && state.loading -> "字幕 · 加载中"
+                    state.language.isBlank() -> "字幕"
+                    else -> "字幕 · ${state.language}"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
             )
@@ -929,7 +1200,7 @@ private fun ScriptSheet(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(options.size) { index ->
                         val option = options[index]
-                        SubtitleChip(option.label) { onSelectScript(option.url) }
+                        SubtitleChip(option.label, active = option.selected) { onSelectScript(option.url) }
                     }
                 }
             }
@@ -942,7 +1213,7 @@ private fun ScriptSheet(
                 SubtitleChip("−1s") { onOffset(-1_000) }
                 SubtitleChip("−0.2s") { onOffset(-200) }
                 Text(
-                    text = "偏移 ${subtitleTimingOffset}ms",
+                    text = "偏移 ${subtitleTimingOffset}ms\n正数提前 · 负数延后",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     modifier = Modifier.weight(1f),
@@ -960,6 +1231,53 @@ private fun ScriptSheet(
                 SubtitleChip("字号+") { onSize(1f) }
                 SubtitleChip("透明−") { onAlpha(-0.1f) }
                 SubtitleChip("透明+") { onAlpha(0.1f) }
+            }
+            Text(
+                text = "样式预览",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF120E10).copy(alpha = subtitleAlpha.coerceIn(0.2f, 1f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = cues.getOrNull(current)?.text
+                        ?: cues.firstOrNull()?.text
+                        ?: "字幕样式预览",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = subtitleSize.sp,
+                        shadow = subtitleShadow(subtitleColor),
+                    ),
+                    color = Color(subtitleColor or 0xFF000000.toInt()),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SubtitleChip(if (follow) "跟随播放：开" else "跟随播放：关") { follow = !follow }
+                Text(
+                    text = "关闭后可自由浏览，不再自动跳到当前句",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (abLoopActive) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "A-B 循环生效中：点击区间外的字幕会在下一次检查时被拉回 A 点。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Coral,
+                )
             }
             Spacer(Modifier.height(8.dp))
             when {
@@ -982,23 +1300,37 @@ private fun ScriptSheet(
                 }
                 cues.isNotEmpty() -> LazyColumn(
                     state = listState,
-                    modifier = Modifier.height(440.dp),
+                    modifier = Modifier.height(360.dp),
                 ) {
                     itemsIndexed(cues) { index, cue ->
-                        Text(
-                            text = cue.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (index == current) Coral else TextSecondary,
-                            modifier = Modifier.padding(vertical = 6.dp),
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSeek(cue.startMs) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                text = formatMillis(cue.startMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (index == current) Coral else TextSecondary,
+                                modifier = Modifier.width(64.dp),
+                            )
+                            Text(
+                                text = cue.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (index == current) Coral else TextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
                 state.text.isNotBlank() -> Text(
-                    text = state.text,
+                    text = plainText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     modifier = Modifier
-                        .height(440.dp)
+                        .height(360.dp)
                         .verticalScroll(rememberScrollState()),
                 )
                 else -> Text(

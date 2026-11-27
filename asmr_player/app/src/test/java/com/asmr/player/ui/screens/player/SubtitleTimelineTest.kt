@@ -26,6 +26,23 @@ class SubtitleTimelineTest {
     }
 
     @Test
+    fun gapBetweenCuesHidesSubtitle() {
+        val gapped = listOf(Cue(0L, 2_000L, "第一句"), Cue(5_000L, 7_000L, "第二句"))
+        assertEquals(-1, SubtitleTimeline.activeIndex(gapped, 3_000L))
+        assertEquals(1, SubtitleTimeline.activeIndex(gapped, 6_000L))
+    }
+
+    @Test
+    fun overlappingCuesPreferTheLaterStart() {
+        val overlapping = listOf(
+            Cue(0L, 6_000L, "长句"),
+            Cue(2_000L, 4_000L, "插入句"),
+        )
+        assertEquals(1, SubtitleTimeline.activeIndex(overlapping, 3_000L))
+        assertEquals(0, SubtitleTimeline.activeIndex(overlapping, 5_000L))
+    }
+
+    @Test
     fun translatedCueSurvivesSrtRoundTripForDisplay() {
         val partial = listOf(
             Cue(0L, 4_000L, "你好"),

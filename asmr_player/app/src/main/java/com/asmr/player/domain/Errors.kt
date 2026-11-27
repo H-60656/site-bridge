@@ -1,5 +1,6 @@
 package com.asmr.player.domain
 
+import com.asmr.player.data.remote.MoonVerificationException
 import com.asmr.player.data.remote.UpstreamHttpException
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
@@ -19,6 +20,7 @@ fun Throwable.friendlyMessage(): String = when (this) {
         502, 503, 504 -> "接口服务到不了 asmr 上游（HTTP ${code()}），稍后重试"
         else -> "服务器返回 HTTP ${code()}"
     }
+    is MoonVerificationException -> message?.takeIf { it.isNotBlank() } ?: "ASMR Moon 需要完成站点人机验证"
     is UpstreamHttpException -> when (code) {
         403, 429 -> "上游暂时拒绝了这次请求（HTTP $code），稍后重试"
         404 -> "上游没有这个资源（HTTP 404）"

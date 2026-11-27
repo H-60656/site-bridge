@@ -22,16 +22,10 @@ import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 enum class TranslationProvider(val id: String, val label: String) {
-    FREE("free", "免费直连"),
-    BING("bing", "Bing 免费"),
-    SOGOU("sogou", "搜狗免费"),
-    YOUDAO("youdao", "有道免费"),
-    MYMEMORY("mymemory", "MyMemory"),
     DEEPL("deepl", "DeepL"),
     BAIDU("baidu", "百度翻译"),
     GOOGLE("google", "Google Cloud"),
@@ -39,17 +33,14 @@ enum class TranslationProvider(val id: String, val label: String) {
     FIREFOX("firefox", "火狐本地引擎"),
     ;
 
-    val free: Boolean
-        get() = this == FREE || this == BING || this == SOGOU || this == YOUDAO || this == MYMEMORY || this == FIREFOX
-
     companion object {
         fun fromId(id: String?): TranslationProvider =
-            entries.firstOrNull { it.id == id } ?: FREE
+            entries.firstOrNull { it.id == id } ?: FIREFOX
     }
 }
 
 data class TranslationConfig(
-    val provider: TranslationProvider = TranslationProvider.FREE,
+    val provider: TranslationProvider = TranslationProvider.FIREFOX,
     val apiKey: String = "",
     val appId: String = "",
     val baseUrl: String = DEFAULT_BASE_URL,
@@ -58,12 +49,7 @@ data class TranslationConfig(
 ) {
     val ready: Boolean
         get() = when (provider) {
-            TranslationProvider.FREE,
-            TranslationProvider.BING,
-            TranslationProvider.SOGOU,
-            TranslationProvider.YOUDAO,
-            TranslationProvider.MYMEMORY, TranslationProvider.FIREFOX -> true
-
+            TranslationProvider.FIREFOX -> true
             TranslationProvider.DEEPL, TranslationProvider.GOOGLE -> apiKey.isNotBlank()
             TranslationProvider.BAIDU -> appId.isNotBlank() && apiKey.isNotBlank()
             TranslationProvider.OPENAI -> apiKey.isNotBlank() &&
@@ -93,16 +79,7 @@ object OnlineTranslator {
     private const val MAX_RETRIES = 2
     private const val METADATA_BATCH_SIZE = 16
     private const val METADATA_MAX_CHARS = 1_200
-    private const val BING_PAGE = "https://cn.bing.com/Translator"
-    private const val BING_TOKEN_TTL_MS = 30L * 60 * 1000
-    private const val SOGOU_PAGE = "https://fanyi.sogou.com/text"
-    private const val SOGOU_API = "https://fanyi.sogou.com/api/transpc/text/result"
-    private const val SOGOU_SECRET = "109984457"
-    private const val BROWSER_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
     private val jsonType = "application/json; charset=utf-8".toMediaType()
-    private val KANA = Regex("[\\u3040-\\u30ff]")
 
     private val client = NetworkFactory.http.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -117,16 +94,6 @@ object OnlineTranslator {
     private val cache = mutableMapOf<String, String>()
     private val cacheTimes = mutableMapOf<String, Long>()
     private var lastRequestAt = 0L
-    private var bingAccessValue: BingAccess? = null
-    private var sogouCookieValue: String? = null
-
-    private data class BingAccess(
-        val ig: String,
-        val iid: String,
-        val key: String,
-        val token: String,
-        val at: Long,
-    )
 
     suspend fun test(config: TranslationConfig): String {
         require(config.ready) { "翻译服务未配置完整" }
@@ -181,7 +148,7 @@ object OnlineTranslator {
             val translated = mutableMapOf<String, String>()
             unique.forEach { text ->
                 memoryGet(cacheKey(text, config, sourceLang))
-                    ?.takeIf { !isUntranslated(text, it, sourceLang) }
+                    ?.takeIf { TranslationValidator.isTranslated(text, it, sourceLang) }
                     ?.let { translated[text] = it }
             }
             val missing = unique.filterNot { translated.containsKey(it) }
@@ -283,7 +250,7 @@ object OnlineTranslator {
                                 sourceLang = sourceLang,
                                 task = TranslationTask.METADATA,
                             )
-                            val raw = response.firstOrNull().orEmpty()
+                            val raw = TranslationText.unescapeHtml(response.firstOrNull().orEmpty())
                             val split = raw.split('\n').map { it.trim() }
                             if (split.size == batch.size) memoryPut(joinedKey, raw)
                             split
@@ -321,7 +288,7 @@ object OnlineTranslator {
                         } else {
                             batch.zip(result)
                                 .filter { (source, target) ->
-                                    target.isNotBlank() && !isUntranslated(source, target, sourceLang)
+                                    TranslationValidator.isTranslated(source, target, sourceLang)
                                 }
                                 .onEach { (source, target) ->
                                     memoryPut(cacheKey(source, config, sourceLang), target)
@@ -342,7 +309,7 @@ object OnlineTranslator {
         val batch = batchSize(config)
         val requests = (units + batch - 1) / batch
         val waves = (requests + MAX_PARALLEL - 1) / MAX_PARALLEL
-        val perWave = if (config.provider.free) 1_200L else 2_000L
+        val perWave = if (config.provider == TranslationProvider.FIREFOX) 1_200L else 2_000L
         return waves * perWave + 1_500L
     }
 
@@ -402,14 +369,10 @@ object OnlineTranslator {
 
     private fun validTranslation(texts: List<String>, values: List<String>, sourceLang: String): Boolean =
         values.size == texts.size &&
-            values.all { it.isNotBlank() } &&
-            values.indices.none { isUntranslated(texts[it], values[it], sourceLang) }
-
-    private fun isUntranslated(source: String, target: String, sourceLang: String): Boolean {
-        val value = target.trim()
-        if (value.isEmpty() || value == source.trim()) return true
-        return sourceLang == "ja" && KANA.containsMatchIn(value)
-    }
+            values.indices.any { index ->
+                values[index].isNotBlank() &&
+                    TranslationValidator.isTranslated(texts[index], values[index], sourceLang)
+            }
 
     private suspend fun translateChunk(
         texts: List<String>,
@@ -418,11 +381,6 @@ object OnlineTranslator {
         task: TranslationTask = TranslationTask.SUBTITLE,
     ): List<String> =
         when (config.provider) {
-            TranslationProvider.FREE -> freeTranslate(texts, sourceLang)
-            TranslationProvider.BING -> bing(texts, sourceLang)
-            TranslationProvider.SOGOU -> sogou(texts, sourceLang)
-            TranslationProvider.YOUDAO -> youdao(texts, sourceLang)
-            TranslationProvider.MYMEMORY -> myMemory(texts, sourceLang)
             TranslationProvider.DEEPL -> deepl(texts, config, sourceLang)
             TranslationProvider.BAIDU -> baidu(texts, config, sourceLang)
             TranslationProvider.GOOGLE -> google(texts, config, sourceLang)
@@ -432,7 +390,7 @@ object OnlineTranslator {
 
     private fun batchSize(config: TranslationConfig): Int = when (config.provider) {
         TranslationProvider.FIREFOX -> 8
-        else -> if (config.provider.free) 1 else MAX_BATCH_UNITS
+        else -> MAX_BATCH_UNITS
     }
 
     private fun batches(texts: List<String>, config: TranslationConfig): List<List<String>> {
@@ -454,209 +412,6 @@ object OnlineTranslator {
         }
         if (current.isNotEmpty()) result += current.toList()
         return result
-    }
-
-    private fun freeTranslate(texts: List<String>, sourceLang: String): List<String> {
-        val errors = mutableListOf<String>()
-        try {
-            val values = bing(texts, sourceLang)
-            if (validTranslation(texts, values, sourceLang)) return values
-            errors += "Bing：译文未变化"
-        } catch (throwable: Throwable) {
-            errors += "Bing：${throwable.message ?: "未知错误"}"
-        }
-        try {
-            val values = sogou(texts, sourceLang)
-            if (validTranslation(texts, values, sourceLang)) return values
-            errors += "搜狗：译文未变化"
-        } catch (throwable: Throwable) {
-            errors += "搜狗：${throwable.message ?: "未知错误"}"
-        }
-        try {
-            val values = youdao(texts, sourceLang)
-            if (validTranslation(texts, values, sourceLang)) return values
-            errors += "有道：译文未变化"
-        } catch (throwable: Throwable) {
-            errors += "有道：${throwable.message ?: "未知错误"}"
-        }
-        try {
-            val values = myMemory(texts, sourceLang)
-            if (validTranslation(texts, values, sourceLang)) return values
-            errors += "MyMemory：译文未变化"
-        } catch (throwable: Throwable) {
-            errors += "MyMemory：${throwable.message ?: "未知错误"}"
-        }
-        throw IllegalStateException(errors.joinToString("；"))
-    }
-
-    private fun bing(texts: List<String>, sourceLang: String): List<String> {
-        if (texts.size != 1) throw IllegalStateException("Bing 免费接口每次只能翻译一句")
-        val access = bingAccess()
-        val url = "https://cn.bing.com/ttranslatev3?isVertical=1&&IG=${access.ig}&IID=${access.iid}"
-        val form = FormBody.Builder()
-            .add("text", texts.first())
-            .add("fromLang", sourceLang)
-            .add("to", "zh-Hans")
-            .add("tryFetchingGenderDebiasedTranslations", "true")
-            .add("key", access.key)
-            .add("token", access.token)
-            .build()
-        val request = Request.Builder()
-            .url(url)
-            .header("Referer", BING_PAGE)
-            .header("User-Agent", BROWSER_UA)
-            .post(form)
-            .build()
-        return try {
-            val array = JSONArray(execute(request))
-            val translated = array.optJSONObject(0)
-                ?.optJSONArray("translations")
-                ?.optJSONObject(0)
-                ?.optString("text")
-                .orEmpty()
-                .trim()
-            if (translated.isBlank()) throw IllegalStateException("Bing 译文为空")
-            listOf(unescape(translated))
-        } catch (throwable: Throwable) {
-            bingAccessValue = null
-            throw throwable
-        }
-    }
-
-    @Synchronized
-    private fun bingAccess(): BingAccess {
-        val cached = bingAccessValue
-        if (cached != null && System.currentTimeMillis() - cached.at < BING_TOKEN_TTL_MS) return cached
-        val request = Request.Builder()
-            .url(BING_PAGE)
-            .header("Referer", BING_PAGE)
-            .header("User-Agent", BROWSER_UA)
-            .get()
-            .build()
-        val html = execute(request)
-        val ig = Regex("IG:\"([^\"]+)\"").find(html)?.groupValues?.get(1)
-            ?: throw IllegalStateException("Bing 页面缺少 IG")
-        val iid = Regex("data-iid=\"([^\"]+)\"").find(html)?.groupValues?.get(1)
-            ?: throw IllegalStateException("Bing 页面缺少 IID")
-        val params = Regex("var params_AbusePreventionHelper = \\[(\\d+),\"([^\"]+)\",")
-            .find(html) ?: throw IllegalStateException("Bing 页面缺少访问令牌")
-        val access = BingAccess(
-            ig = ig,
-            iid = iid,
-            key = params.groupValues[1],
-            token = params.groupValues[2],
-            at = System.currentTimeMillis(),
-        )
-        bingAccessValue = access
-        return access
-    }
-
-    private fun sogou(texts: List<String>, sourceLang: String): List<String> {
-        if (texts.size != 1) throw IllegalStateException("搜狗免费接口每次只能翻译一句")
-        val text = texts.first()
-        val sign = md5(sourceLang + "zh-CHS" + text + SOGOU_SECRET)
-        val form = FormBody.Builder()
-            .add("from", sourceLang)
-            .add("to", "zh-CHS")
-            .add("text", text)
-            .add("uuid", UUID.randomUUID().toString())
-            .add("s", sign)
-            .add("client", "pc")
-            .add("fr", "browser_pc")
-            .add("needQc", "1")
-            .build()
-        val request = Request.Builder()
-            .url(SOGOU_API)
-            .header("User-Agent", BROWSER_UA)
-            .header("Referer", SOGOU_PAGE)
-            .header("Origin", "https://fanyi.sogou.com")
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("Accept", "application/json")
-            .header("Cookie", sogouCookie())
-            .post(form)
-            .build()
-        return try {
-            val json = JSONObject(execute(request))
-            val translate = json.optJSONObject("data")
-                ?.optJSONObject("translate")
-                ?: throw IllegalStateException("搜狗返回为空")
-            val code = translate.optString("errorCode")
-            val translated = translate.optString("dit").trim()
-            if (code != "0" || translated.isBlank()) {
-                throw IllegalStateException("搜狗免费接口失败：${code.ifBlank { "无译文" }}")
-            }
-            listOf(unescape(translated))
-        } catch (throwable: Throwable) {
-            sogouCookieValue = null
-            throw throwable
-        }
-    }
-
-    @Synchronized
-    private fun sogouCookie(): String {
-        val cached = sogouCookieValue
-        if (!cached.isNullOrBlank()) return cached
-        val request = Request.Builder()
-            .url(SOGOU_PAGE)
-            .header("User-Agent", BROWSER_UA)
-            .header("Referer", SOGOU_PAGE)
-            .get()
-            .build()
-        val cookies = client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IllegalStateException("搜狗页面 HTTP ${response.code}")
-            response.headers.values("Set-Cookie")
-                .mapNotNull { it.substringBefore(';').takeIf { part -> part.contains('=') } }
-                .joinToString("; ")
-        }
-        if (cookies.isBlank()) throw IllegalStateException("搜狗页面未返回 Cookie")
-        sogouCookieValue = cookies
-        return cookies
-    }
-
-    private fun youdao(texts: List<String>, sourceLang: String): List<String> {
-        if (texts.size != 1) throw IllegalStateException("有道免费接口每次只能翻译一句")
-        val form = FormBody.Builder()
-            .add("q", texts.first())
-            .add("from", sourceLang)
-            .add("to", "zh-CHS")
-            .build()
-        val request = Request.Builder()
-            .url("https://aidemo.youdao.com/trans")
-            .header("User-Agent", "Mozilla/5.0")
-            .post(form)
-            .build()
-        val json = JSONObject(execute(request))
-        val translations = json.optJSONArray("translation")
-        val translated = translations?.optString(0).orEmpty().trim()
-        if (translated.isBlank()) {
-            throw IllegalStateException(
-                "有道免费接口失败：${json.optString("errorCode").ifBlank { "无译文" }}",
-            )
-        }
-        return listOf(unescape(translated))
-    }
-
-    private fun myMemory(texts: List<String>, sourceLang: String): List<String> {
-        if (texts.size != 1) throw IllegalStateException("MyMemory 每次只能翻译一句")
-        val text = texts.first()
-        val url = "https://api.mymemory.translated.net/get?q=" +
-            URLEncoder.encode(text, "UTF-8") +
-            "&langpair=" + URLEncoder.encode("$sourceLang|zh-CN", "UTF-8")
-        val request = Request.Builder().url(url).get().build()
-        val json = JSONObject(execute(request))
-        if (json.optInt("responseStatus", 200) != 200) {
-            throw IllegalStateException(
-                "MyMemory 错误 ${json.optString("responseStatus")}：${json.optString("responseDetails")}",
-            )
-        }
-        if (json.optBoolean("quotaFinished", false)) {
-            throw IllegalStateException("MyMemory 免费额度已用完")
-        }
-        val data = json.optJSONObject("responseData")
-            ?: throw IllegalStateException("MyMemory 返回为空")
-        val translated = unescape(data.optString("translatedText")).trim()
-        if (translated.isBlank()) throw IllegalStateException("MyMemory 译文为空")
-        return listOf(translated)
     }
 
     private fun deepl(
@@ -746,7 +501,7 @@ object OnlineTranslator {
             .getJSONObject("data")
             .getJSONArray("translations")
         return (0 until translations.length()).map {
-            unescape(translations.getJSONObject(it).optString("translatedText"))
+            TranslationText.unescapeHtml(translations.getJSONObject(it).optString("translatedText"))
         }
     }
 
@@ -874,7 +629,11 @@ object OnlineTranslator {
             val array = JSONArray(file.readText())
             if (array.length() != texts.size) return@runCatching null
             val values = (0 until array.length()).map { array.optString(it) }
-            if (values.indices.any { isUntranslated(texts[it], values[it], sourceLang) }) {
+            if (values.indices.any { index ->
+                    isTranslatable(texts[index]) &&
+                        TranslationValidator.isUntranslated(texts[index], values[index], sourceLang)
+                }
+            ) {
                 file.delete()
                 return@runCatching null
             }
@@ -934,11 +693,4 @@ object OnlineTranslator {
     private fun md5(value: String): String = MessageDigest.getInstance("MD5")
         .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
-
-    private fun unescape(value: String): String = value
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
 }

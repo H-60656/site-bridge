@@ -1,13 +1,13 @@
 # 把 `nightread/` 纳入整理的记录
 
-`nightread/`（夜读 Pixiv，`com.nightread.pixiv` 1.0.88）是**软件子项目**：登记在
+`nightread/`（夜读 Pixiv，`com.nightread.pixiv` 1.0.93）是**软件子项目**：登记在
 `scripts/sites.py` 的 `SOFTWARE_PROJECTS` 里（`uses_methods=("pixiv",)` —— 它把 pixiv
 那一站验证过的「DoH 拿 ECH 配置 + 固定 IP 池 / 只协商 TLS 1.3 并下发 ECH / 错误码 3 就作废
 配置重取 / 直连与内置层并发赛跑」搬进了 App），进 `python scripts/check_boundary.py` 的
 「根目录归属」与「方法层」两项检查，但不进 `SITES`、不打进分享包、没有 Python 侧依赖。
 
 和 `hiwara/` 的区别在归属形态：它**不是**上游仓库的镜像，也没有同步脚本 —— 源码从哪里来
-就是从哪里来（一个 `夜读Pixiv_v1.0.88_src.zip`），本仓库是它唯一的版本历史。所以
+就是从哪里来（一个 `夜读Pixiv_v1.0.93_src.zip`），本仓库是它唯一的版本历史。所以
 `upstream` 与 `sync_script` 都空着，`build_script` 指向本项目补的 `nightread/gradlew`。
 
 **用户明确要求「不需要构建，构建会在其他地方进行」**，所以 1.0.67 那次纳入到「源码进版本
@@ -16,7 +16,7 @@
 
 1.0.88 同步那次补上了本机工具链（`_scratch/gradle-home` + 本机 JDK 21 + SDK 36），
 `./gradlew :app:assembleDebug` 实跑通过、产出 `app-debug.apk` 20.72 MB，所以那一版是
-**编译验证过**的；见第 3 节末尾。
+**编译验证过**的；1.0.93 同步时同一套环境再跑一次（见第 3 节末尾）。
 
 ## 0. 前提条件（已就位）
 
@@ -32,8 +32,8 @@
 
 ## 1. 让 `nightread/` 进版本控制（已完成）
 
-`git ls-files nightread` 现在是 **76 个文件**（1.0.88 源码包 79 个，减去三个不入库的 `.so`）：
-79 − 3 = 76。1.0.88 起源码包自己带了 gradle wrapper 四个文件与 `native/CMakeLists.txt`，
+`git ls-files nightread` 现在是 **76 个文件**（1.0.93 源码包 79 个，减去三个不入库的 `.so`）：
+79 − 3 = 76。1.0.93 起源码包自己带了 gradle wrapper 四个文件与 `native/CMakeLists.txt`，
 不再需要本项目补；签名材料也不在包里。`git status --short --ignored=matching nightread`
 里的 `!!` 只剩 `jniLibs/`、`keystore.properties`、`nightread-release.jks`、`local.properties`
 与三个构建产物目录，正是该挡的那几样。
@@ -62,15 +62,15 @@
 
 ### 为什么源码包本身不入库
 
-`夜读Pixiv_v1.0.88_src.zip`（3.5 MB）解开就是 `nightread/` 的全部内容，`nightread/` 目录
+`夜读Pixiv_v1.0.93_src.zip`（3.4 MB）解开就是 `nightread/` 的全部内容，`nightread/` 目录
 与它逐文件相同。留着等于让 git 历史背一份完全重复的快照，所以 `.gitignore` 里挡了
 `夜读Pixiv_*_src.zip`（这条规则没锚目录，将来版本号变了也照样生效）。
 
 ## 2. 入库时一并修掉的缺陷
 
 原始 1.0.67 源码包里有一批能定位到具体行、能说清后果的缺陷。按「不改行为、只修明确的错」的
-原则挑着改。这些改动当时是纯静态的（本机不能编译）；1.0.88 同步时逐条复查过，**全部仍在
-上游源码里**（上游把它们带走了），并且这一版在本机编过 Android debug 包，所以至少「能编译」
+原则挑着改。这些改动当时是纯静态的（本机不能编译）；1.0.88 与 1.0.93 同步时逐条复查过，
+**全部仍在上游源码里**（上游把它们带走了），并且这两版都在本机编过 Android debug 包，所以至少「能编译」
 这条已经过了 —— 但仍然**没有一条经过运行时复现验证**：
 
 | 类别 | 位置 | 修了什么 |
@@ -154,12 +154,32 @@ asmr_player 那边同样是本机编的：`:app:testDebugUnitTest` 35 项全绿�
 但 try_compile 五十多分钟无进展，只能掐掉。native 侧（`app/src/main/cpp`，110 个文件）
 本轮与源包逐字节相同，所以这一项不构成未验证的改动面。
 
+### 1.0.93 同步时再编了一次
+
+1.0.93 的 16 个改动文件（`BridgeServer.kt`、`Container.kt`、`SelfTest.kt`、`Db.kt`、
+`DownloadManager.kt`、`NovelMetaStore.kt`、`SafArchive.kt`、`Stores.kt` 与五个界面文件）
+全部落在 Kotlin 侧，编译命令与上一版相同：
+
+```
+cd nightread
+$env:GRADLE_USER_HOME="...\_scratch\gradle-home"
+$env:ANDROID_USER_HOME="...\_scratch\android-home"
+$env:JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
+./gradlew :app:assembleDebug --console=plain --no-daemon
+```
+
+`BUILD SUCCESSFUL in 2m 40s`，产物 `app/build/outputs/apk/debug/app-debug.apk` **20.75 MB**，
+deprecation 警告仍是上面那 3 条（这三处上游一直没动），`stripDebugDebugSymbols` 同样把四个
+`.so` 原样打包。asmr_player 这一版改动面在 Kotlin/Compose 侧（新增 40 个源文件、20 个测试），
+`:app:testDebugUnitTest` 是本机验过的入口；`assembleDebug` 的 CMake 阻塞与上一版一致，而
+`app/src/main/cpp` 这一版同样与源包逐字节相同。
+
 ## 4. 不建议做的事
 
 - **别把 `nightread/` 塞进 `SITES`**：`make_share_packages.py` 与 `tests/test_packaging.py`
   断言「分享包数 == `len(SITES) + 4`」，塞进去会直接炸；而且 `SITES` 的语义是**验证载体**，
   `nightread/` 是落点。
-- **别把它的文档搬进根 `README.md`**：功能清单、内置接口全表、更新记录（1.0.0 → 1.0.88）
+- **别把它的文档搬进根 `README.md`**：功能清单、内置接口全表、更新记录（1.0.0 → 1.0.93）
   都在 `nightread/README.md`，根 README 只留一段「它是什么、在哪、怎么构建」。
 - **别把它 `upstream` 化**：它不是任何公开仓库的镜像，没有同步脚本可写。真要接上游，先确认
   上游真的存在且有可用的补丁机制，不然只会长成一份没人能复现的 diff。

@@ -1,6 +1,7 @@
 package com.asmr.player.data.remote
 
 import android.net.Uri
+import com.asmr.player.domain.SourceId
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -31,9 +32,9 @@ object BaseUrl {
         val ipv4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         val domain = Regex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$")
         val portOk = uri.port == -1 || uri.port in 1..65535
-        // 明文只留给本机回环：res/xml/network_security_config.xml 里 base 全禁、只放行
-        // 127.0.0.1 / localhost，这里提前拦掉局域网 http://，否则请求会在明文字段上报
-        // CleartextNotPermitted，用户只看到一句难懂的异常。
+        // 明文只放行本机回环，和 network_security_config.xml 的 domain-config 一致。
+        // 不在这里拦，http:// 的备用接口会一路走到 OkHttp 才被 CleartextNotPermitted 拒掉，
+        // 用户看到的是一句难懂的 IOException，而不是"地址格式不对"。
         if (scheme == "http" && !isLoopback(host)) return false
         return portOk && (host.matches(ipv4) || host.matches(domain))
     }
@@ -61,16 +62,20 @@ object ApiUrls {
         if (!BaseUrl.isUsable(baseUrl)) mediaUrl
         else BaseUrl.normalize(baseUrl).trimEnd('/') + "/api/asmr/stream?url=" + Uri.encode(mediaUrl)
 
-    fun coverPath(workId: Long, type: String = "main"): String = Upstream.coverUrl(workId, type)
+    fun coverPath(workId: Long, type: String = "main"): String =
+        if (SourceId.isMoon(workId)) "" else Upstream.coverUrl(workId, type)
 
     fun resolveCover(path: String, baseUrl: String, mode: SourceMode): String {
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            return EchTunnel.wrap(path)
+        }
         val id = COVER_ID.find(path)?.groupValues?.getOrNull(1)?.toLongOrNull()
         val type = COVER_TYPE.find(path)?.groupValues?.getOrNull(1) ?: "main"
+        if (id != null && SourceId.isMoon(id)) return coverPath(id, type)
         if (id != null && BaseUrl.isUsable(baseUrl)) return cover(baseUrl, id, type)
         val target = when {
             id != null -> coverPath(id, type)
             path.isBlank() -> return ""
-            path.startsWith("http://") || path.startsWith("https://") -> path
             else -> Upstream.API_ORIGIN + path
         }
         return EchTunnel.wrap(target)

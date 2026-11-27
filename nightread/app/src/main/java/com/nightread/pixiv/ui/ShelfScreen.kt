@@ -166,7 +166,7 @@ fun ShelfScreen(nav: NavHostController) {
                 val filteredMarks = if (keyword.isEmpty()) marks else marks.filter {
                     it.title.contains(keyword, true) || it.seriesTitle.contains(keyword, true) || it.author.contains(keyword, true)
                 }
-                buildShelf(filteredShelf, filteredMarks, history, Container.readableIds())
+                buildShelf(filteredShelf, filteredMarks, history, Container.download.cachedIds())
             }
             if (seq != reloadSeq) return@launch
             data = snapshot
@@ -193,10 +193,8 @@ fun ShelfScreen(nav: NavHostController) {
                     }
                     bookmarked.forEach { Container.bookmarks.remove(it) }
                 }
-                ids.forEach {
-                    Container.download.delete(it)
-                    Container.shelf.remove(it)
-                }
+                Container.download.deleteAll(ids)
+                ids.forEach { Container.shelf.remove(it) }
             }
             reload()
         }

@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -116,6 +117,7 @@ fun ReaderScreen(
         onDispose { scope.cancel() }
     }
     var chapters by remember { mutableStateOf<List<Novel>>(emptyList()) }
+    var cachedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var index by remember { mutableIntStateOf(startIndex) }
     var bookId by remember { mutableLongStateOf(novelId) }
     var bookSeries by remember { mutableLongStateOf(seriesId) }
@@ -127,6 +129,7 @@ fun ReaderScreen(
     var content by remember { mutableStateOf<NovelText?>(null) }
     var blocks by remember { mutableStateOf<List<ContentBlock>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var nextChapterLoading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var chrome by remember { mutableStateOf(true) }
     var showSettings by remember { mutableStateOf(false) }
@@ -154,13 +157,15 @@ fun ReaderScreen(
     // 章节的真实序号：chapters 有时只是"已缓存的几章"或"书架子集"，
     // 直接拿列表下标写进 history 会把第 7 章记成第 2 章。
     var absoluteIndexes by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+    val cacheRevision by Container.cacheStatus.revision.collectAsState()
 
     suspend fun absoluteMapFor(list: List<Novel>, listIsAbsolute: Boolean): Map<Long, Int> {
         if (listIsAbsolute) return list.mapIndexed { i, novel -> novel.id to i }.toMap()
         // 两次 SQLite 查询（下载记录 + 最近 200 条历史）不能留在 Main.immediate 上。
         val known = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val map = HashMap<Long, Int>()
-            Container.downloads.done().forEach { map[it.novelId] = it.chapterIndex }
+            Container.cacheStatus.allCached().forEach { map[it.novelId] = it.chapterIndex }
+            Container.downloads.done().forEach { map.putIfAbsent(it.novelId, it.chapterIndex) }
             Container.history.recent(200).forEach { map.putIfAbsent(it.novelId, it.chapterIndex) }
             map
         }
@@ -170,57 +175,81 @@ fun ReaderScreen(
     LaunchedEffect(bookId, bookSeries) {
         loading = true
         error = ""
-        val local = offlineChapters(bookSeries, bookId)
+        val local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            offlineChapters(bookSeries, bookId)
+        }
         if (local.isNotEmpty()) {
-            chapters = local
-            absoluteIndexes = absoluteMapFor(local, false)
-            val target = local.indexOfFirst { it.id == bookId }
-            index = if (target >= 0) target else startIndex.coerceIn(0, local.size - 1)
-            current = local[index]
-            loading = false
-            if (isOnline(context)) {
-                runCatching {
-                    if (bookSeries > 0L) {
-                        Container.repository.seriesAll(bookSeries).novels
-                    } else {
-                        listOf(Container.repository.detail(bookId).novel)
-                    }
-                }.onSuccess { fresh ->
-                    if (fresh.isNotEmpty()) {
-                        val keepId = current?.id
-                        val keep = fresh.indexOfFirst { it.id == keepId }
-                        if (keep >= 0) {
-                            chapters = fresh
-                            absoluteIndexes = absoluteMapFor(fresh, true)
-                            index = keep
-                            current = fresh[keep]
+            val target = local.indexOfFirst { it.novel.id == bookId }
+            if (target >= 0) {
+                chapters = local.map { it.novel }
+                absoluteIndexes = local.associate { it.novel.id to it.chapterIndex }
+                index = target
+                current = chapters[target]
+                loading = false
+                if (isOnline(context)) {
+                    delay(1200)
+                    runCatching {
+                        if (bookSeries > 0L) {
+                            Container.repository.seriesAll(bookSeries).novels
+                        } else {
+                            listOf(Container.repository.detail(bookId).novel)
+                        }
+                    }.onSuccess { fresh ->
+                        if (fresh.isNotEmpty()) {
+                            val keepId = current?.id
+                            val keep = fresh.indexOfFirst { it.id == keepId }
+                            if (keep >= 0) {
+                                chapters = fresh
+                                absoluteIndexes = absoluteMapFor(fresh, true)
+                                index = keep
+                                current = fresh[keep]
+                            }
                         }
                     }
                 }
-            }
-            return@LaunchedEffect
-        }
-
-        if (Container.readable(bookId)) {
-            val entry = Container.history.recent(200).firstOrNull { it.novelId == bookId }
-            if (entry != null) {
-                val siblings = if (bookSeries > 0L) {
-                    Container.history.recent(200)
-                        .filter { it.seriesId == bookSeries && Container.readable(it.novelId) }
-                        .sortedBy { it.chapterIndex }
-                } else {
-                    emptyList()
-                }
-                val list = if (siblings.isNotEmpty()) siblings.map { it.toNovel() } else listOf(entry.toNovel())
-                chapters = list
-                absoluteIndexes = absoluteMapFor(list, false)
-                val at = list.indexOfFirst { it.id == bookId }.takeIf { it >= 0 }
-                    ?: startIndex.coerceIn(0, list.size - 1)
-                index = at
-                current = list[at]
-                loading = false
                 return@LaunchedEffect
             }
+            if (!isOnline(context)) {
+                val readableCurrent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    Container.readable(bookId)
+                }
+                if (!readableCurrent) {
+                    error = "当前离线，且该章未缓存"
+                    loading = false
+                    return@LaunchedEffect
+                }
+            }
+        }
+
+        val recovered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!Container.readable(bookId)) {
+                emptyList()
+            } else {
+                val recent = Container.history.recent(200)
+                val entry = recent.firstOrNull { it.novelId == bookId }
+                if (entry == null) {
+                    emptyList()
+                } else {
+                    val readableIds = Container.readableIds()
+                    val siblings = if (bookSeries > 0L) {
+                        recent.filter { it.seriesId == bookSeries && it.novelId in readableIds }
+                            .sortedBy { it.chapterIndex }
+                    } else {
+                        emptyList()
+                    }
+                    if (siblings.isNotEmpty()) siblings.map { it.toNovel() } else listOf(entry.toNovel())
+                }
+            }
+        }
+        if (recovered.isNotEmpty()) {
+            chapters = recovered
+            absoluteIndexes = absoluteMapFor(recovered, false)
+            val at = recovered.indexOfFirst { it.id == bookId }.takeIf { it >= 0 }
+                ?: startIndex.coerceIn(0, recovered.size - 1)
+            index = at
+            current = recovered[at]
+            loading = false
+            return@LaunchedEffect
         }
 
         val result = runCatching {
@@ -261,34 +290,57 @@ fun ReaderScreen(
         positionReady = false
         loading = true
         error = ""
-        if (!isOnline(context) && !Container.readable(chapter.id)) {
+        val onlineNow = isOnline(context)
+        val cachedLocally = if (!onlineNow) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                Container.readable(chapter.id)
+            }
+        } else {
+            false
+        }
+        if (!onlineNow && !cachedLocally) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                Container.download.markMissing(chapter.id, verifyReadable = false)
+            }
             error = "当前离线，且该章未缓存"
             loading = false
             return@LaunchedEffect
         }
-        val cachedLocally = Container.readable(chapter.id)
         Logx.i(
             "Reader",
-            "载入 ${chapter.id}「${chapter.title}」 缓存文件=${Container.cache.exists(chapter.id)} 可读=$cachedLocally 在线=$online",
+            "载入 ${chapter.id}「${chapter.title}」 缓存文件=${Container.cache.exists(chapter.id)} 在线=$online",
         )
         // 这一段原来是直接在 Main.immediate 上跑的阻塞 IO：读整章正文（几百 KB）、
         // 读 SAF 里的 text.json、查三次 SQLite，进章会明显卡顿。
         val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val archived = if (!refresh && Container.safArchive.ready()) Container.safArchive.readText(chapter.id) else null
-                archived?.let { com.nightread.pixiv.data.LoadedText(it, true, false) }
-                    ?: Container.repository.loadText(chapter.id, refresh)
+                val loaded = if (!refresh && Container.safArchive.ready()) {
+                    Container.safArchive.readText(chapter.id)?.let { com.nightread.pixiv.data.LoadedText(it, true, false) }
+                } else {
+                    null
+                } ?: Container.repository.loadText(chapter.id, refresh)
+                loaded
             }
         }
         result.onSuccess { loaded ->
+            val absolute = absoluteIndexes[chapter.id] ?: index
             source = loaded.source
-            sourceAt = if (loaded.local) Container.cache.fetchedAt(chapter.id) else System.currentTimeMillis()
-            if (!cachedLocally) {
-                if (Container.settings.shelfOnRead) {
-                    Container.downloadToShelf(listOf(chapter to index))
-                } else {
-                    Container.download.enqueue(listOf(chapter to index))
+            sourceAt = if (loaded.local) loaded.text.fetchedAt.takeIf { it > 0L } ?: 0L else System.currentTimeMillis()
+            val cacheNovel = if (chapter.seriesId <= 0L && bookSeries > 0L) {
+                chapter.copy(seriesId = bookSeries)
+            } else {
+                chapter
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (!loaded.local) {
+                    if (Container.settings.shelfOnRead) {
+                        Container.downloadToShelf(listOf(cacheNovel to absolute))
+                    } else {
+                        Container.download.enqueue(listOf(cacheNovel to absolute))
+                    }
                 }
+                Container.meta.save(cacheNovel)
+                Container.cacheStatus.setCached(cacheNovel, absolute)
             }
             content = loaded.text
             val it = loaded.text
@@ -301,8 +353,11 @@ fun ReaderScreen(
             } else {
                 parsed
             }
-            val saved = Container.history.recent().firstOrNull { it.novelId == chapter.id }
-                ?: Container.history.recent().firstOrNull { it.seriesId == bookSeries && it.chapterIndex == index }
+            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val recent = Container.history.recent()
+                recent.firstOrNull { it.novelId == chapter.id }
+                    ?: recent.firstOrNull { it.seriesId == bookSeries && it.chapterIndex == absolute }
+            }
             val ratio = (saved?.progress ?: 0f).coerceIn(0f, 1f)
             // 换章时必须先掐掉上一章的恢复协程：它跑在屏幕级 scope 上，
             // 不取消就会把新章滚到旧比例，还会提前把 positionReady 置 true，
@@ -337,18 +392,31 @@ fun ReaderScreen(
                 positionReady = true
             }
         }.onFailure {
+            val broken = !refresh && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                Container.cacheStatus.hasCached(chapter.id)
+            }
+            if (broken) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    Container.download.markMissing(chapter.id, verifyReadable = false)
+                }
+            }
             error = when {
-                Container.cache.exists(chapter.id) && !Container.readable(chapter.id) ->
-                    "本地缓存为空或已损坏，联网后重新缓存该章即可"
+                broken -> "本地缓存为空或已损坏，联网后重新缓存该章即可"
                 !isOnline(context) && !Container.readable(chapter.id) -> "当前离线，且该章未缓存"
                 else -> friendlyMessage(it)
             }
             Logx.w("Reader", "载入失败 ${chapter.id}：$error")
         }
         loading = false
-        listOf(index - 1, index + 1).forEach { neighbor ->
-            chapters.getOrNull(neighbor)?.let { chapter ->
-                scope.launch { runCatching { Container.repository.fetchText(chapter.id) } }
+        if (isOnline(context)) {
+            listOf(index - 1, index + 1).forEach { neighbor ->
+                chapters.getOrNull(neighbor)?.let { next ->
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            if (!Container.readable(next.id)) runCatching { Container.repository.loadText(next.id) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -367,6 +435,19 @@ fun ReaderScreen(
         if (total <= 0) return
         val target = (value.coerceIn(0f, 1f) * total).toInt().coerceIn(0, total - 1)
         listState.scrollToItem(target, 0)
+    }
+
+    LaunchedEffect(chapters, cacheRevision, bookSeries) {
+        val ids = chapters.map { it.id }.toSet()
+        if (ids.isEmpty()) {
+            cachedIds = emptySet()
+            return@LaunchedEffect
+        }
+        cachedIds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val cached = if (bookSeries > 0L) Container.cacheStatus.cachedForSeries(bookSeries)
+            else Container.cacheStatus.cachedForChapters(ids)
+            cached.intersect(ids)
+        }
     }
 
     fun persist() {
@@ -453,6 +534,53 @@ fun ReaderScreen(
         showLockHint("已跳到下一本：${next.title}")
     }
 
+    fun openNextChapter() {
+        val chapter = current ?: return
+        val currentIndex = absoluteIndexes[chapter.id] ?: index
+        val next = chapters.getOrNull(index + 1)
+        if (next != null && (absoluteIndexes[next.id] ?: (currentIndex + 1)) == currentIndex + 1) {
+            goToChapter(index + 1)
+            return
+        }
+        val sid = chapter.seriesId.takeIf { it > 0L } ?: bookSeries
+        if (sid <= 0L) {
+            openNextBook()
+            return
+        }
+        if (nextChapterLoading) return
+        nextChapterLoading = true
+        scope.launch {
+            try {
+                val full = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { Container.repository.seriesAll(sid).novels }.getOrNull()
+                }
+                if (full.isNullOrEmpty()) {
+                    showLockHint(if (isOnline(context)) "下一章获取失败" else "下一章未缓存，联网后再试")
+                    return@launch
+                }
+                val position = full.indexOfFirst { it.id == chapter.id }
+                if (position < 0) {
+                    showLockHint("未找到当前章节")
+                    return@launch
+                }
+                if (position + 1 >= full.size) {
+                    openNextBook()
+                    return@launch
+                }
+                val map = absoluteMapFor(full, true)
+                persist()
+                chapters = full
+                absoluteIndexes = map
+                positionReady = false
+                pendingEnd = false
+                index = position + 1
+                current = full[position + 1]
+            } finally {
+                nextChapterLoading = false
+            }
+        }
+    }
+
     fun pageStep(): Int {
         val ratio = stepRatio
         val height = listState.layoutInfo.viewportSize.height.takeIf { it > 0 } ?: 640
@@ -473,10 +601,8 @@ fun ReaderScreen(
         if (forward) {
             if (listState.canScrollForward) {
                 scrollPage(pageStep())
-            } else if (index < chapters.size - 1) {
-                goToChapter(index + 1)
             } else {
-                openNextBook()
+                openNextChapter()
             }
         } else {
             if (listState.canScrollBackward) {
@@ -922,7 +1048,11 @@ fun ReaderScreen(
                                 .padding(horizontal = 10.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("${i + 1}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(32.dp))
+                            Text(
+                                "${(absoluteIndexes[chapter.id] ?: i) + 1}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.width(32.dp),
+                            )
                             Column(Modifier.weight(1f)) {
                                 Text(chapter.title, maxLines = 1)
                                 Text(
@@ -931,7 +1061,7 @@ fun ReaderScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            if (Container.downloads.contains(chapter.id)) {
+                            if (chapter.id in cachedIds) {
                                 Text("已缓存", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                             }
                         }
@@ -1012,49 +1142,9 @@ private fun isOnline(context: android.content.Context): Boolean {
     return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }
 
-private fun offlineChapters(seriesId: Long, novelId: Long): List<Novel> {
-    val entries = Container.downloads.done().filter { Container.readable(it.novelId) }
-    val picked = if (seriesId > 0L) {
-        entries.filter { it.seriesId == seriesId }
-    } else {
-        entries.filter { it.novelId == novelId }
-    }
-    if (picked.isEmpty()) {
-        val cachedIds = Container.cache.ids().filter { Container.readable(it) }
-        val metas = cachedIds.mapNotNull { Container.meta.read(it) }.filter {
-            if (seriesId > 0L) it.seriesId == seriesId else it.id == novelId
-        }
-        if (metas.isNotEmpty()) {
-            Logx.i("Reader", "下载记录缺失，改用缓存文件与元数据恢复 ${metas.size} 章")
-            val history = Container.history.recent()
-            return metas.sortedBy { novel ->
-                history.firstOrNull { it.novelId == novel.id }?.chapterIndex ?: Int.MAX_VALUE
-            }
-        }
-    }
-    return picked.sortedBy { it.chapterIndex }.map { entry ->
-        Novel(
-            id = entry.novelId,
-            title = entry.title,
-            authorId = 0,
-            authorName = "",
-            authorAvatar = "",
-            caption = "",
-            coverUrl = entry.cover,
-            tags = emptyList(),
-            createDate = "",
-            pageCount = 0,
-            textLength = 0,
-            bookmarkCount = 0,
-            isBookmarked = false,
-            seriesId = entry.seriesId,
-            seriesTitle = entry.seriesTitle,
-            xRestrict = 0,
-            language = "",
-            publishedAt = "",
-        )
-    }
-}
+private fun offlineChapters(seriesId: Long, novelId: Long): List<com.nightread.pixiv.data.CachedChapter> =
+    Container.download.cachedChapters(seriesId, novelId)
+
 
 private fun timeText(stamp: Long): String {
     val now = Calendar.getInstance()

@@ -143,6 +143,7 @@ class LyricsOverlay(
                 } else if (!moved && held < 300L) {
                     openApp()
                 } else if (moved) {
+                    clampToScreen()
                     onMove(params.x, params.y)
                 }
                 return true
@@ -175,7 +176,9 @@ class LyricsOverlay(
         // 这里不再重置 dismissed：applyStyle 由 settings 流每次变化触发，
         // 一旦重置，用户长按关闭后只要拖动任意滑条悬浮窗就会自己弹回来。
         lyricView.textSize = sizeSp
-        lyricView.setTextColor(textColor or 0xFF000000.toInt())
+        val fillColor = textColor or 0xFF000000.toInt()
+        lyricView.setTextColor(fillColor)
+        lyricView.strokeColor = if (Color.luminance(fillColor) < 0.35f) Color.WHITE else Color.BLACK
         controls.visibility = if (clickThrough || locked) View.GONE else View.VISIBLE
         root.background = if (locked) null else GradientDrawable().apply {
             cornerRadius = 28f
@@ -192,10 +195,14 @@ class LyricsOverlay(
         params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             if (clickThrough || locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0
-        if (attached) runCatching { windowManager.updateViewLayout(root, params) }
+        if (attached) {
+            runCatching { windowManager.updateViewLayout(root, params) }
+            root.post { clampToScreen() }
+        }
     }
 
     fun show(text: String) {
+        lyricView.maxWidth = (context.resources.displayMetrics.widthPixels * 0.9f).toInt()
         if (!Settings.canDrawOverlays(context) || dismissed) {
             // 权限被撤销 / 已关闭时，若悬浮窗还挂着要先摘掉，
             // 否则重新授权后再 addView 会抛 "View already attached"。
@@ -211,6 +218,23 @@ class LyricsOverlay(
             lyricView.text = text
             lyricView.animate().alpha(1f).setDuration(160L).start()
         }
+        if (attached) root.post { clampToScreen() }
+    }
+
+    private fun clampToScreen() {
+        val width = root.width
+        val height = root.height
+        if (width <= 0 || height <= 0) return
+        val screenWidth = context.resources.displayMetrics.widthPixels
+        val screenHeight = context.resources.displayMetrics.heightPixels
+        val maxX = ((screenWidth - width) / 2).coerceAtLeast(0)
+        val maxY = (screenHeight - height).coerceAtLeast(0)
+        val x = params.x.coerceIn(-maxX, maxX)
+        val y = params.y.coerceIn(0, maxY)
+        if (x == params.x && y == params.y) return
+        params.x = x
+        params.y = y
+        if (attached) runCatching { windowManager.updateViewLayout(root, params) }
     }
 
     fun hide() {

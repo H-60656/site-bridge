@@ -74,8 +74,9 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
     var busyText by remember { mutableStateOf("") }
     var authorNote by remember { mutableStateOf("") }
     var cacheProgress by remember { mutableStateOf(0f) }
-    var cachedCount by remember { mutableStateOf(0) }
+    var cachedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val queue by Container.download.progress.collectAsState()
+    val cacheRevision by Container.cacheStatus.revision.collectAsState()
     var totalChapters by remember { mutableStateOf(0) }
     var chapterExpanded by remember { mutableStateOf(false) }
 
@@ -83,6 +84,21 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
         loading = true
         error = ""
         scope.launch {
+            val local = withContext(Dispatchers.IO) {
+                Container.meta.read(novelId)
+                    ?: Container.history.recent(200).firstOrNull { it.novelId == novelId }?.toNovel()
+                    ?: Container.repository.localNovel(novelId)
+            }
+            val flags = withContext(Dispatchers.IO) {
+                Container.bookmarks.contains(novelId) to Container.shelf.contains(novelId)
+            }
+            if (local != null && detail == null) {
+                detail = NovelDetail(local, local)
+                bookmarked = flags.first || local.isBookmarked
+                inShelf = flags.second
+                totalChapters = if (local.seriesId > 0L) 1 else 0
+                loading = false
+            }
             runCatching { Container.repository.detail(novelId) }
                 .onSuccess { result ->
                     detail = result
@@ -109,6 +125,10 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
                     }
                 }
                 .onFailure {
+                    if (detail != null) {
+                        loading = false
+                        return@onFailure
+                    }
                     val entry = Container.history.recent(200).firstOrNull { it.novelId == novelId }
                     val local = Container.meta.read(novelId)
                         ?: entry?.toNovel()
@@ -157,6 +177,22 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
     }
 
     val novel = detail?.novel
+    val cacheChapters = series?.novels ?: emptyList()
+    LaunchedEffect(cacheChapters, queue.finished, queue.running, novel?.seriesId, cacheRevision) {
+        cachedIds = withContext(Dispatchers.IO) {
+            if (cacheChapters.isNotEmpty()) {
+                val ids = cacheChapters.map { it.id }.toSet()
+                val sid = novel?.seriesId ?: 0L
+                val cached = if (sid > 0L) Container.cacheStatus.cachedForSeries(sid)
+                else Container.cacheStatus.cachedForChapters(ids)
+                cached.intersect(ids)
+            } else {
+                val target = novel ?: return@withContext emptySet<Long>()
+                if (target.seriesId > 0L) Container.cacheStatus.cachedForSeries(target.seriesId)
+                else Container.cacheStatus.cachedForNovel(target.id)
+            }
+        }
+    }
 
     fun openReader() {
         val current = novel ?: return
@@ -222,6 +258,24 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            run {
+                                val total = if (cacheChapters.isNotEmpty()) {
+                                    cacheChapters.size
+                                } else {
+                                    totalChapters.takeIf { it > cachedIds.size } ?: 0
+                                }
+                                when {
+                                    cachedIds.isEmpty() -> "缓存：未缓存"
+                                    total > 0 -> "缓存：已缓存 ${cachedIds.size}/$total 章"
+                                    else -> "缓存：已缓存 ${cachedIds.size} 章"
+                                }
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (cachedIds.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.secondary,
                         )
                         if (novel.seriesId > 0) {
                             Spacer(Modifier.height(6.dp))
@@ -369,15 +423,20 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
-                        val existing = Container.downloads.all().filter { it.state == "done" }.map { it.novelId }.toSet()
-                        val missing = downloadable.filterIndexed { index, chapter ->
-                            chapter.id !in existing
-                        }
-                        if (missing.isEmpty()) {
-                            busyText = "该系列 ${downloadable.size} 章都已缓存"
-                            return@OutlinedButton
-                        }
                         Container.appScope.launch {
+                            val ids = downloadable.map { it.id }.toSet()
+                            val sid = novel.seriesId
+                            val existing = withContext(Dispatchers.IO) {
+                                if (sid > 0L) Container.cacheStatus.cachedForSeries(sid).intersect(ids)
+                                else Container.cacheStatus.cachedForChapters(ids)
+                            }
+                            val missing = downloadable.filter { it.id !in existing }
+                            if (missing.isEmpty()) {
+                                withContext(Dispatchers.Main.immediate) {
+                                    busyText = "该系列 ${downloadable.size} 章都已缓存"
+                                }
+                                return@launch
+                            }
                             Container.downloadToShelf(downloadable.mapIndexed { index, chapter -> chapter to index })
                             withContext(Dispatchers.Main.immediate) {
                                 busyText = "已加入书架并下载：${downloadable.size} 章，可退出本页继续"
@@ -486,7 +545,7 @@ fun DetailScreen(nav: NavHostController, novelId: Long) {
                                 color = if (chapter.id == novel.id) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface,
                             )
-                            if (Container.readable(chapter.id)) {
+                            if (chapter.id in cachedIds) {
                                 Text(
                                     "已缓存",
                                     style = MaterialTheme.typography.bodySmall,

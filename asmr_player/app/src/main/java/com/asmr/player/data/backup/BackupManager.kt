@@ -6,6 +6,7 @@ import android.util.Base64
 import androidx.room.withTransaction
 import com.asmr.player.AsmrApp
 import com.asmr.player.data.local.AppDatabase
+import com.asmr.player.data.local.BookmarkCodec
 import com.asmr.player.player.PlayerSession
 import com.asmr.player.player.SavedQueueItem
 import com.asmr.player.player.SavedSession
@@ -67,6 +68,11 @@ object BackupManager {
         val downloadRecords = db.downloads().observeAllSnapshot()
         val covers = exportCovers(context)
         val scripts = exportScripts(context)
+        val bookmarks = AsmrApp.instance.bookmarks.exportAll()
+        var bookmarkTotal = 0
+        bookmarks.keys().forEach { mediaId ->
+            bookmarkTotal += BookmarkCodec.decode(bookmarks.optString(mediaId)).size
+        }
         val json = JSONObject().apply {
             put("schema", SCHEMA)
             put("exportedAt", System.currentTimeMillis())
@@ -78,14 +84,16 @@ object BackupManager {
             put("favorites", JSONArray().apply { favorites.forEach { put(it.toJson()) } })
             put("history", JSONArray().apply { history.forEach { put(it.toJson()) } })
             put("settings", AsmrApp.instance.settings.exportMap())
+            put("bookmarks", bookmarks)
             PlayerSession.load(context)?.let { session ->
+                val first = session.items.firstOrNull()
                 put("session", JSONObject().apply {
                     put("index", session.index)
                     put("positionMs", session.positionMs)
                     put("updatedAt", session.updatedAt)
-                    put("workId", session.items.first().workId)
-                    put("coverPath", session.items.first().coverPath)
-                    put("nsfw", session.items.first().nsfw)
+                    put("workId", first?.workId ?: 0L)
+                    put("coverPath", first?.coverPath.orEmpty())
+                    put("nsfw", first?.nsfw ?: false)
                     put("hashes", JSONArray().apply {
                         session.items.forEach { put(it.hash) }
                     })
@@ -109,7 +117,7 @@ object BackupManager {
             ?: throw FileNotFoundException("无法写入备份文件")
         stream.use { it.write(json.toString(2).toByteArray()) }
         AppLog.i("BACKUP", "导出 ${favorites.size}/${history.size} work=${works.length()} cover=${covers.length()}")
-        "已导出：收藏 ${favorites.size} 条（殿堂 ${favorites.count { it.hall }}）、播放记忆 ${history.size} 条、作品信息 ${works.length()} 份、封面 ${covers.length()} 张、下载记录 ${downloadRecords.size} 条、设置与续播点（不含音频文件与离线清单）"
+        "已导出：收藏 ${favorites.size} 条（殿堂 ${favorites.count { it.hall }}）、播放记忆 ${history.size} 条、作品信息 ${works.length()} 份、封面 ${covers.length()} 张、下载记录 ${downloadRecords.size} 条、书签 $bookmarkTotal 条（${bookmarks.length()} 个音轨）、设置与续播点（不含音频文件与离线清单）"
         }
     }
 
@@ -179,6 +187,7 @@ object BackupManager {
         importDownloadRecords(context, json.optJSONArray("downloads"))
         val db = AppDatabase.get(context)
         var favoriteAdded = 0
+        var favoriteMerged = 0
         var historyAdded = 0
         db.withTransaction {
             favoriteEntities.forEach { entity ->
@@ -189,7 +198,7 @@ object BackupManager {
                     entity.copy(status = existing.status, hall = existing.hall)
                 }
                 db.favorites().upsert(merged)
-                favoriteAdded++
+                if (existing == null) favoriteAdded++ else favoriteMerged++
             }
             historyEntities.forEach { entity ->
                 val existing = db.history().find(entity.trackHash)
@@ -201,8 +210,9 @@ object BackupManager {
             settings?.let { AsmrApp.instance.settings.importMap(it) }
             savedSession?.let { PlayerSession.save(context, it) }
         }
-        AppLog.i("BACKUP", "导入 ${favoriteAdded}/${historyAdded}")
-        "已导入：收藏 $favoriteAdded 条、播放记忆 $historyAdded 条、作品信息与封面、设置与续播点；下载记录已恢复为暂停状态，需重新下载；音频文件不参与备份"
+        val bookmarkCount = AsmrApp.instance.bookmarks.importAll(json.optJSONObject("bookmarks"))
+        AppLog.i("BACKUP", "导入收藏 新增=$favoriteAdded 合并=$favoriteMerged 播放记忆=$historyAdded 书签=$bookmarkCount")
+        "已导入：收藏新增 $favoriteAdded 条、合并 $favoriteMerged 条、播放记忆 $historyAdded 条、书签 $bookmarkCount 条、作品信息与封面、设置与续播点；下载记录已恢复为暂停状态，需重新下载；音频文件不参与备份"
         }
     }
 

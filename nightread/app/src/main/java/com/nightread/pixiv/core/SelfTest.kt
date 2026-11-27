@@ -68,6 +68,7 @@ object SelfTest {
         items.add(probe.first)
         items.add(probe.second)
         items.add(cacheCheck())
+        items.add(statusCheck())
         items.add(downloadCheck())
         items.add(archiveCheck())
         items.add(parserCheck())
@@ -103,6 +104,25 @@ object SelfTest {
             append("，占用 ${Container.cache.sizeBytes() / 1024} KB")
         }
         return CheckItem("本地正文缓存", ok, detail)
+    }
+
+    private fun statusCheck(): CheckItem {
+        val cached = Container.cacheStatus.allCached()
+        val readable = Container.readableIds()
+        val cachedIds = cached.map { it.novelId }.toSet()
+        val ghost = cached.filter { it.novelId !in readable }
+        val untracked = readable.size - readable.count { it in cachedIds }
+        return CheckItem(
+            "缓存状态表",
+            ghost.isEmpty(),
+            buildString {
+                append("状态为已缓存 ${cached.size} 章，实际可读 ${cached.count { it.novelId in readable }} 章")
+                if (ghost.isNotEmpty()) {
+                    append("；有 ${ghost.size} 章状态可读但正文不可读（${ghost.take(3).joinToString { it.novelId.toString() }}），阅读时会自动标记为缺失")
+                }
+                if (untracked > 0) append("；另有 $untracked 章本地可读但状态表未记录，阅读时会自动补记")
+            },
+        )
     }
 
     private fun downloadCheck(): CheckItem {

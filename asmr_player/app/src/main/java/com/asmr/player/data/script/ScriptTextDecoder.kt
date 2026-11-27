@@ -19,7 +19,7 @@ object ScriptTextDecoder {
         runCatching { Charset.forName("Big5") }.getOrNull(),
     )
     private val CHARSET_PATTERN = Regex("charset\\s*=\\s*[\"']?([^;\"']+)", RegexOption.IGNORE_CASE)
-    private val KANA = Regex("[\\u3040-\\u30ff]")
+    private val KANA = Regex("[\\u3040-\\u30ff\\uff66-\\uff9f]")
     private val CJK = Regex("[\\u3400-\\u9fff]")
 
     fun decode(bytes: ByteArray, contentType: String? = null): String {

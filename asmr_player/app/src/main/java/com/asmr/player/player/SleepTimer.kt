@@ -72,6 +72,22 @@ object SleepTimer {
                     job = scope.launch { stopPlayback(exoPlayer, fade) }
                 }
             }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && job == null) {
+                    job = scope.launch { stopPlayback(exoPlayer, fade) }
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && job == null) {
+                    job = scope.launch { stopPlayback(exoPlayer, fade) }
+                }
+            }
         }
         trackEndListener = listener
         exoPlayer.addListener(listener)

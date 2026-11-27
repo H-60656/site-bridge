@@ -103,6 +103,29 @@ class SubtitleTranslationDataTest {
     }
 
     @Test
+    fun fallsBackToSingleCueWhenSegmentTranslationFails() = runBlocking {
+        val cues = listOf(
+            Cue(0L, 1_000L, "先生お待ち"),
+            Cue(1_100L, 2_000L, "していました"),
+        )
+        var calls = 0
+        val result = JapaneseScript.translateSegmentsWith(
+            cues = cues,
+            sourceLang = "ja",
+            translator = { texts ->
+                calls += 1
+                when (calls) {
+                    1 -> texts
+                    2 -> texts.map { "译文です" }
+                    else -> texts.indices.map { "译文$it" }
+                }
+            },
+        )
+        assertEquals("译文0", result[0].text)
+        assertEquals("译文1", result[1].text)
+    }
+
+    @Test
     fun normalizeRemovesSubtitleNoise() {
         assertEquals("先生 お待ち", TranslationText.normalize("<i>先生</i>\u200b お待ち"))
     }

@@ -1,5 +1,6 @@
 package com.asmr.player.ui.nav
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ import com.asmr.player.ui.components.MiniPlayer
 import com.asmr.player.ui.screens.detail.DetailScreen
 import com.asmr.player.ui.screens.home.HomeScreen
 import com.asmr.player.ui.screens.library.LibraryScreen
+import com.asmr.player.ui.screens.moon.MoonVerifyActivity
 import com.asmr.player.ui.screens.player.PlayerScreen
 import com.asmr.player.ui.screens.search.SearchScreen
 import com.asmr.player.ui.screens.settings.SettingsScreen
@@ -149,6 +151,9 @@ fun AppRoot(app: AsmrApp) {
                             blurNsfw = settings.blurNsfw,
                             onOpenWork = { navController.navigate(Routes.detail(it)) },
                             onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
+                            onOpenMoonVerify = {
+                                context.startActivity(Intent(context, MoonVerifyActivity::class.java))
+                            },
                             contentPadding = contentPadding,
                         )
                     }
@@ -172,6 +177,9 @@ fun AppRoot(app: AsmrApp) {
                     composable(Routes.SETTINGS) {
                         SettingsScreen(
                             viewModel = viewModel(factory = VmFactory.settings(app)),
+                            onOpenMoonVerify = {
+                                context.startActivity(Intent(context, MoonVerifyActivity::class.java))
+                            },
                             contentPadding = contentPadding,
                             onBack = {
                                 if (!navController.popBackStack()) {

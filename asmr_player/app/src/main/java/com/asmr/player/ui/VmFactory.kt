@@ -47,10 +47,10 @@ object VmFactory {
     }
 
     fun player(app: AsmrApp): ViewModelProvider.Factory = viewModelFactory {
-        initializer { PlayerViewModel(app.settings, app.asmr) }
+        initializer { PlayerViewModel(app.settings, app.asmr, app.bookmarks) }
     }
 
     fun settings(app: AsmrApp): ViewModelProvider.Factory = viewModelFactory {
-        initializer { SettingsViewModel(app.settings, app.library) }
+        initializer { SettingsViewModel(app.settings, app.library, app.asmr, app.listeningStats) }
     }
 }

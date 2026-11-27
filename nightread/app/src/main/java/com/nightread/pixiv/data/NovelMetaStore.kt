@@ -1,6 +1,7 @@
 package com.nightread.pixiv.data
 
 import android.content.Context
+import android.util.LruCache
 import com.nightread.pixiv.net.Novel
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,9 +10,11 @@ import java.io.File
 class NovelMetaStore(context: Context) {
 
     private val root = File(context.filesDir, "novelmeta").apply { mkdirs() }
+    private val memo = LruCache<Long, Novel>(256)
 
     fun save(novel: Novel) {
         if (novel.id <= 0L) return
+        if (memo.get(novel.id) == novel && fileFor(novel.id).exists()) return
         val json = JSONObject().apply {
             put("id", novel.id)
             put("title", novel.title)
@@ -28,6 +31,7 @@ class NovelMetaStore(context: Context) {
             put("language", novel.language)
             put("savedAt", System.currentTimeMillis())
         }
+        memo.put(novel.id, novel)
         runCatching { fileFor(novel.id).writeText(json.toString()) }
     }
 
@@ -35,6 +39,7 @@ class NovelMetaStore(context: Context) {
         runCatching { fileFor(novelId).takeIf { it.exists() }?.readText() }.getOrNull()
 
     fun read(novelId: Long): Novel? {
+        memo.get(novelId)?.let { return it }
         val file = fileFor(novelId)
         if (!file.exists()) return null
         return runCatching {
@@ -65,14 +70,16 @@ class NovelMetaStore(context: Context) {
                 language = json.optString("language"),
                 publishedAt = "",
             )
-        }.getOrNull()
+        }.getOrNull()?.also { memo.put(novelId, it) }
     }
 
     fun remove(novelId: Long) {
+        memo.remove(novelId)
         fileFor(novelId).delete()
     }
 
     fun clear() {
+        memo.evictAll()
         root.listFiles()?.forEach { it.delete() }
     }
 

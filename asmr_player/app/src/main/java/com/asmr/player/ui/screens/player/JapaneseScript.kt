@@ -2,13 +2,14 @@ package com.asmr.player.ui.screens.player
 
 import com.asmr.player.data.translate.OnlineTranslator
 import com.asmr.player.data.translate.TranslationConfig
+import com.asmr.player.data.translate.TranslationText
+import com.asmr.player.data.translate.TranslationValidator
 import kotlinx.coroutines.CancellationException
 
 object JapaneseScript {
 
     private const val BATCH_SIZE = 8
     private const val RETRY_BATCH_SIZE = 4
-    private val KANA = Regex("[\\u3040-\\u30ff]")
 
     suspend fun translate(
         cues: List<Cue>,
@@ -74,6 +75,25 @@ object JapaneseScript {
             }
             onProgress(result.toList(), ordered.size, ordered.size)
         }
+        val unresolved = ordered.indices.filter { index ->
+            result[index].text == ordered[index].text && TranslationText.needsTranslation(ordered[index].text)
+        }
+        if (unresolved.isNotEmpty()) {
+            val fallback = translateWith(
+                cues = unresolved.map { ordered[it] },
+                sourceLang = sourceLang,
+                translator = translator,
+            ) { partial, done, total ->
+                unresolved.forEachIndexed { offset, index ->
+                    partial.getOrNull(offset)?.let { result[index] = it }
+                }
+                onProgress(result.toList(), ordered.size - unresolved.size + done, ordered.size)
+            }
+            unresolved.forEachIndexed { offset, index ->
+                fallback.getOrNull(offset)?.let { result[index] = it }
+            }
+            onProgress(result.toList(), ordered.size, ordered.size)
+        }
         return result
     }
 
@@ -93,7 +113,7 @@ object JapaneseScript {
             val batch = range.map { ordered[it] }
             val translated = translateBatch(translator, batch.map { it.text })
             batch.forEachIndexed { offset, cue ->
-                if (!needsTranslation(cue.text)) return@forEachIndexed
+                if (!TranslationText.needsTranslation(cue.text)) return@forEachIndexed
                 val value = translated?.getOrNull(offset).orEmpty().trim()
                 if (valid(cue.text, value, sourceLang)) {
                     result[range.first + offset] = cue.copy(text = value)
@@ -108,7 +128,7 @@ object JapaneseScript {
             val batch = indexes.map { ordered[it] }
             val translated = translateBatch(translator, batch.map { it.text })
             batch.forEachIndexed { offset, cue ->
-                if (!needsTranslation(cue.text)) return@forEachIndexed
+                if (!TranslationText.needsTranslation(cue.text)) return@forEachIndexed
                 val value = translated?.getOrNull(offset).orEmpty().trim()
                 if (valid(cue.text, value, sourceLang)) {
                     result[indexes[offset]] = cue.copy(text = value)
@@ -130,12 +150,8 @@ object JapaneseScript {
         null
     }
 
-    private fun needsTranslation(source: String): Boolean = source.any { it.isLetterOrDigit() }
-
-    private fun valid(source: String, target: String, sourceLang: String): Boolean {
-        if (target.isBlank() || target == source) return false
-        return !(sourceLang == "ja" && KANA.containsMatchIn(target))
-    }
+    private fun valid(source: String, target: String, sourceLang: String): Boolean =
+        TranslationValidator.isTranslated(source, target, sourceLang)
 
     private fun segmentRanges(segments: List<SubtitleTranslationData.Segment>, priorityStartMs: Long): List<IntRange> {
         if (segments.isEmpty()) return emptyList()

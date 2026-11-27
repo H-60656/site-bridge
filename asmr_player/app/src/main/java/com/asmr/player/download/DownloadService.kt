@@ -20,7 +20,10 @@ import com.asmr.player.data.remote.ApiUrls
 import com.asmr.player.data.remote.BaseUrl
 import com.asmr.player.data.remote.EchTunnel
 import com.asmr.player.data.remote.Upstream
+import com.asmr.player.domain.SourceId
+import com.asmr.player.player.QueueSubtitlePrefetcher
 import com.asmr.player.util.AppLog
+import com.asmr.player.util.NetworkPolicy
 import com.asmr.player.util.formatSize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
@@ -134,9 +137,9 @@ class DownloadService : Service() {
     private suspend fun downloadOne(entity: DownloadEntity) {
         val library = AsmrApp.instance.library
         val settings = AsmrApp.instance.settings
-        if (settings.settings.first().wifiOnlyDownload && !isOnWifi()) {
+        if (settings.settings.first().wifiOnlyDownload && !NetworkPolicy.isWifiOrEthernet(this)) {
             AppLog.w("DL", "跳过 ${entity.trackTitle}：仅 WiFi 下载已开启但当前不是 WiFi")
-            library.markDownloadFailed(entity.trackHash, "仅 WiFi 下载已开启，请连接 WiFi 后重试")
+            library.markDownloadFailed(entity.trackHash, "仅 WiFi 下载已开启，请连接 WiFi 或有线网络后重试")
             return
         }
         library.updateDownloadProgress(entity.trackHash, DownloadState.RUNNING, 0L)
@@ -145,7 +148,9 @@ class DownloadService : Service() {
         val baseUrl = settings.baseUrl.first()
         val urls = linkedSetOf<String>()
         urls += EchTunnel.wrap(entity.sourceUrl)
-        if (BaseUrl.isUsable(baseUrl)) urls += ApiUrls.stream(baseUrl, entity.sourceUrl)
+        if (!SourceId.isMoon(entity.workId) && BaseUrl.isUsable(baseUrl)) {
+            urls += ApiUrls.stream(baseUrl, entity.sourceUrl)
+        }
         urls += entity.sourceUrl
         AppLog.i("DL", "开始下载 ${entity.trackTitle} / ${entity.workTitle} 候选地址=${urls.size} 大小=${entity.totalBytes}")
         val tree = settings.settings.first().downloadTree
@@ -157,6 +162,7 @@ class DownloadService : Service() {
                     if (tree.isNotBlank()) downloadToDocument(entity, url, tree)
                     else downloadToPublic(entity, url)
                     AppLog.i("DL", "完成 ${entity.trackTitle}")
+                    QueueSubtitlePrefetcher.prefetchDownloads(listOf(entity.copy(state = DownloadState.DONE)))
                     return
                 } catch (cancelled: DownloadCancelled) {
                     library.updateDownloadProgress(entity.trackHash, DownloadState.CANCELLED, 0L)
@@ -203,11 +209,13 @@ class DownloadService : Service() {
         val library = AsmrApp.instance.library
         val start = if (temp.exists()) temp.length() else 0L
         val hentai = url.contains("asmrhentai.net")
+        val moon = url.contains("asmrmoon.com")
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "*/*")
         if (start > 0 || hentai) builder.header("Range", "bytes=$start-")
         if (hentai) builder.header("Referer", "https://asmrhentai.net/")
+        if (moon) builder.header("Referer", "https://asmrmoon.com/")
         client.newCall(builder.build()).execute().use { response ->
             // 416 = Range 越过文件末尾。只可能是临时文件其实已完整（上次写文档失败留下了它），
             // 若继续保留下次仍会 416，所以清掉临时文件，让下一次尝试从 0 开始。
@@ -280,8 +288,8 @@ class DownloadService : Service() {
         val location = DownloadStorage.locationOf(document)
         val displayName = DownloadStorage.displayName(this, location) ?: fileName
         library.finishDownload(entity.trackHash, location, displayName, written)
-        saveScript(entity)
-        saveMetadata(entity)
+        saveArtifacts(entity)
+        OfflineCacheSync.refresh(this, library, entity.workId)
     }
 
     private suspend fun downloadToPublic(entity: DownloadEntity, url: String) {
@@ -310,17 +318,28 @@ class DownloadService : Service() {
         val location = DownloadStorage.locationOf(document)
         val displayName = DownloadStorage.displayName(this, location) ?: fileName
         library.finishDownload(entity.trackHash, location, displayName, written)
-        saveScript(entity)
-        saveMetadata(entity)
+        saveArtifacts(entity)
+        OfflineCacheSync.refresh(this, library, entity.workId)
+    }
+
+    private suspend fun saveArtifacts(entity: DownloadEntity) {
+        try {
+            saveScript(entity)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            AppLog.e("DL", "字幕落盘失败 ${entity.trackTitle}", error)
+        }
+        try {
+            saveMetadata(entity)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            AppLog.e("DL", "缓存元数据写入失败 ${entity.trackTitle}", error)
+        }
     }
 
     /** 把临时文件写入目标文档，返回最终字节数（Provider 无法报告长度时回退到临时文件大小）。 */
-    private fun isOnWifi(): Boolean {
-        val manager = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
-        val network = manager.activeNetwork ?: return false
-        val caps = manager.getNetworkCapabilities(network) ?: return false
-        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
-    }
 
     private fun audioExtension(temp: File): String =
         AudioSniffer.extension(DownloadFiles.readHeader(temp)) ?: "wav"

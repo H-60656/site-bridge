@@ -6,15 +6,27 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.asmr.player.AsmrApp
 import com.asmr.player.data.backup.BackupManager
+import com.asmr.player.data.local.DailyListening
+import com.asmr.player.data.local.ListeningStatsStore
+import com.asmr.player.data.prefs.AudioPreset
+import com.asmr.player.data.prefs.AudioTuning
 import com.asmr.player.data.prefs.SettingsStore
 import com.asmr.player.data.prefs.translationConfig
+import com.asmr.player.player.QueueSubtitlePrefetcher
 import com.asmr.player.data.translate.BergamotEngine
 import com.asmr.player.data.translate.OnlineTranslator
+import com.asmr.player.data.translate.SubtitleTranslationCache
 import com.asmr.player.data.translate.TranslationConfig
 import com.asmr.player.data.translate.TranslationProvider
 import com.asmr.player.download.LocalImporter
 import com.asmr.player.data.remote.BaseUrl
+import com.asmr.player.data.remote.EchState
+import com.asmr.player.data.remote.EchTunnel
+import com.asmr.player.data.remote.NetworkDiagnostics
 import com.asmr.player.data.remote.NetworkFactory
+import com.asmr.player.data.remote.RouteResult
+import com.asmr.player.data.remote.SourceMode
+import com.asmr.player.data.repo.AsmrRepository
 import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.domain.SourceId
 import com.asmr.player.domain.friendlyMessage
@@ -36,9 +48,19 @@ data class SettingsUiState(
     val saving: Boolean = false,
     val testMessage: String? = null,
     val testOk: Boolean? = null,
+    val requestStarted: Boolean = false,
+    val requestMode: SourceMode = SourceMode.DIRECT,
+    val routeResult: RouteResult = RouteResult.IDLE,
+    val echState: EchState = EchState.STARTING,
+    val echPort: Int = 0,
+    val channelTesting: Boolean = false,
+    val channelMessage: String? = null,
+    val channelOk: Boolean? = null,
     val blurNsfw: Boolean = false,
     val sleepFade: Boolean = true,
     val audioQualityFirst: Boolean = true,
+    val audioGainDb: Int = 0,
+    val audioPreset: String = AudioPreset.OFF.id,
     val floatingLyrics: Boolean = true,
     val downloadTree: String = "",
     val systemLyrics: Boolean = false,
@@ -71,11 +93,16 @@ data class SettingsUiState(
     val strictTls: Boolean = false,
     val logExportHours: Int = 24,
     val logRetentionDays: Int = 7,
+    val listeningTotalMs: Long = 0L,
+    val listeningTodayMs: Long = 0L,
+    val listeningDays: List<DailyListening> = emptyList(),
 )
 
 class SettingsViewModel(
     private val settings: SettingsStore,
     private val library: LibraryRepository,
+    private val asmr: AsmrRepository,
+    private val listeningStats: ListeningStatsStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -89,6 +116,18 @@ class SettingsViewModel(
     private var syncedTranslationBaseUrl: String? = null
     private var syncedTranslationModel: String? = null
     private var syncedTranslationProxyUrl: String? = null
+
+    fun refreshStats() {
+        val snapshot = listeningStats.snapshot()
+        val days = listeningStats.recentDays(7)
+        _state.update {
+            it.copy(
+                listeningTotalMs = snapshot.totalMs,
+                listeningTodayMs = snapshot.todayMs,
+                listeningDays = days,
+            )
+        }
+    }
 
     fun exportBackup(uri: Uri) {
         viewModelScope.launch {
@@ -128,6 +167,26 @@ class SettingsViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     init {
+        viewModelScope.launch {
+            asmr.routed.collect { value ->
+                _state.update { it.copy(requestStarted = value) }
+            }
+        }
+        viewModelScope.launch {
+            asmr.mode.collect { value ->
+                _state.update { it.copy(requestMode = value) }
+            }
+        }
+        viewModelScope.launch {
+            asmr.routeResult.collect { value ->
+                _state.update { it.copy(routeResult = value) }
+            }
+        }
+        viewModelScope.launch {
+            EchTunnel.state.collect { value ->
+                _state.update { it.copy(echState = value, echPort = EchTunnel.localPort) }
+            }
+        }
         viewModelScope.launch {
             BergamotEngine.state.collect { value ->
                 _state.update { current ->
@@ -185,6 +244,8 @@ class SettingsViewModel(
                         blurNsfw = value.blurNsfw,
                         sleepFade = value.sleepFade,
                         audioQualityFirst = value.audioQualityFirst,
+                        audioGainDb = value.audioGainDb,
+                        audioPreset = value.audioPreset,
                         floatingLyrics = value.floatingLyrics,
                         downloadTree = value.downloadTree,
                         systemLyrics = value.systemLyrics,
@@ -263,6 +324,8 @@ class SettingsViewModel(
 
     fun clearTranslationCache() = viewModelScope.launch {
         OnlineTranslator.clearCache()
+        SubtitleTranslationCache.clear()
+        QueueSubtitlePrefetcher.reset()
         _state.update {
             it.copy(
                 translationCacheBytes = 0L,
@@ -279,6 +342,55 @@ class SettingsViewModel(
     fun setSource(source: SourceId) {
         _state.update { it.copy(sourceId = source.id) }
         viewModelScope.launch { settings.setSourceId(source) }
+    }
+
+    fun probeChannel() {
+        if (_state.value.channelTesting) return
+        val source = SourceId.fromId(_state.value.sourceId)
+        _state.update { it.copy(channelTesting = true, channelMessage = null, channelOk = null) }
+        viewModelScope.launch {
+            if (source != SourceId.ASMR_ONE) {
+                asmr.health(source)
+                    .onSuccess {
+                        _state.update {
+                            it.copy(
+                                channelTesting = false,
+                                channelOk = true,
+                                channelMessage = "${source.label} 站点直连可用",
+                            )
+                        }
+                    }
+                    .onFailure { error ->
+                        _state.update {
+                            it.copy(
+                                channelTesting = false,
+                                channelOk = false,
+                                channelMessage = error.friendlyMessage(),
+                            )
+                        }
+                    }
+                return@launch
+            }
+            runCatching { NetworkDiagnostics.diagnose() }
+                .onSuccess { result ->
+                    _state.update {
+                        it.copy(
+                            channelTesting = false,
+                            channelOk = result.healthy,
+                            channelMessage = result.text,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            channelTesting = false,
+                            channelOk = false,
+                            channelMessage = error.friendlyMessage(),
+                        )
+                    }
+                }
+        }
     }
 
     fun testConnection() {
@@ -339,6 +451,18 @@ class SettingsViewModel(
     fun setAudioQualityFirst(value: Boolean) {
         _state.update { it.copy(audioQualityFirst = value) }
         viewModelScope.launch { settings.setAudioQualityFirst(value) }
+    }
+
+    fun setAudioGainDb(value: Int) {
+        val clamped = value.coerceIn(0, AudioTuning.MAX_GAIN_DB)
+        _state.update { it.copy(audioGainDb = clamped) }
+        viewModelScope.launch { settings.setAudioGainDb(clamped) }
+    }
+
+    fun setAudioPreset(value: String) {
+        val preset = AudioPreset.fromId(value)
+        _state.update { it.copy(audioPreset = preset.id) }
+        viewModelScope.launch { settings.setAudioPreset(preset.id) }
     }
 
     fun setFloatingLyrics(value: Boolean) {

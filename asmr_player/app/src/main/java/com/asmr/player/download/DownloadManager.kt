@@ -9,6 +9,7 @@ import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.forTrack
 import com.asmr.player.domain.WorkItem
+import com.asmr.player.player.QueueSubtitlePrefetcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +29,7 @@ class DownloadManager(
     fun enqueue(track: AudioTrack, coverPath: String, work: WorkItem? = null) {
         scope.launch {
             val filled = withSharedScripts(track)
+            QueueSubtitlePrefetcher.prefetchTracks(listOf(filled))
             writeManifest(listOf(filled), coverPath, work)
             val entity = prepare(filled, coverPath) ?: return@launch
             library.upsertDownload(entity)
@@ -38,6 +40,7 @@ class DownloadManager(
     fun enqueueAll(tracks: List<AudioTrack>, coverPath: String, work: WorkItem? = null) {
         scope.launch {
             val filledTracks = withSharedScripts(tracks)
+            QueueSubtitlePrefetcher.prefetchTracks(filledTracks)
             writeManifest(filledTracks, coverPath, work)
             val entities = filledTracks.mapNotNull { prepare(it, coverPath) }
             entities.forEach { library.upsertDownload(it) }

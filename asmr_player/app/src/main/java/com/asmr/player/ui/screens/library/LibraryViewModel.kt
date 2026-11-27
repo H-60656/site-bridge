@@ -13,26 +13,34 @@ import com.asmr.player.data.local.FavoriteEntity
 import com.asmr.player.data.local.HistoryEntity
 import com.asmr.player.data.translate.MetaTranslationKind
 import com.asmr.player.data.translate.metaTranslation
+import com.asmr.player.domain.AudioOrdering
+import com.asmr.player.domain.AudioTrack
+import com.asmr.player.domain.PlaybackScope
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.data.repo.AsmrRepository
 import com.asmr.player.data.repo.LibraryRepository
+import com.asmr.player.data.local.WorkCache
 import com.asmr.player.download.CacheStatus
 import com.asmr.player.download.DownloadStorage
 import com.asmr.player.download.DownloadManager
+import com.asmr.player.download.DownloadRuntime
 import com.asmr.player.download.LocalImporter
 import com.asmr.player.download.OfflineCacheSync
 import com.asmr.player.download.OfflineManifest
 import com.asmr.player.player.PlaybackExtras
 import com.asmr.player.player.PlaybackQueue
 import com.asmr.player.player.PlayerConnection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class LibraryViewModel(
@@ -59,6 +67,7 @@ class LibraryViewModel(
                 DownloadProject.of(workId, entities)
             }
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadedBytes: StateFlow<Long> = library.downloadedBytes
@@ -83,24 +92,24 @@ class LibraryViewModel(
 
     fun playFavorite(entity: FavoriteEntity) {
         viewModelScope.launch {
-            val tracks = repository.tracks(entity.workId).getOrNull() ?: return@launch
+            val tracks = playbackTracks(entity.workId)
             if (tracks.isEmpty()) return@launch
-            val items = playbackQueue.build(tracks, entity.coverPath, entity.nsfw)
-            val resume = playbackQueue.resumePosition(tracks.first().hash, entity.workId)
-            PlayerConnection.playQueue(items, 0, resume)
+            val resume = library.resumeTrackOf(entity.workId)
+            val selection = PlaybackScope.select(tracks, resume?.first, resume?.second ?: 0L)
+            if (selection.tracks.isEmpty()) return@launch
+            val items = playbackQueue.build(selection.tracks, entity.coverPath, entity.nsfw)
+            PlayerConnection.playQueue(items, selection.index, selection.positionMs)
         }
     }
 
     fun playHistory(entity: HistoryEntity) {
         viewModelScope.launch {
-            val tracks = repository.tracks(entity.workId).getOrNull() ?: return@launch
+            val tracks = playbackTracks(entity.workId)
             if (tracks.isEmpty()) return@launch
-            val index = tracks.indexOfFirst { it.hash == entity.trackHash }.coerceAtLeast(0)
-            val group = tracks[index].versionGroup
-            val scoped = tracks.filter { it.versionGroup == group }
-            val scopedIndex = scoped.indexOfFirst { it.hash == entity.trackHash }.coerceAtLeast(0)
-            val items = playbackQueue.build(scoped, entity.coverPath, entity.nsfw)
-            PlayerConnection.playQueue(items, scopedIndex, entity.positionMs)
+            val selection = PlaybackScope.select(tracks, entity.trackHash, entity.positionMs)
+            if (selection.tracks.isEmpty()) return@launch
+            val items = playbackQueue.build(selection.tracks, entity.coverPath, entity.nsfw)
+            PlayerConnection.playQueue(items, selection.index, selection.positionMs)
         }
     }
 
@@ -196,48 +205,98 @@ class LibraryViewModel(
     fun clearFinishedTasks() = downloadManager.clearFinishedTasks()
 
     fun playProject(project: DownloadProject) {
-        project.playable?.let(::playDownload)
+        viewModelScope.launch {
+            val entries = project.entries.filter { it.state == DownloadState.DONE }
+            if (entries.isEmpty()) return@launch
+            val tracks = entries.map(::offlineTrack)
+            val resume = library.resumeTrackOf(project.workId)
+            val selection = PlaybackScope.select(tracks, resume?.first, resume?.second ?: 0L)
+            if (selection.tracks.isEmpty()) return@launch
+            val items = playbackQueue.build(selection.tracks, project.coverPath, project.nsfw)
+            PlayerConnection.playQueue(items, selection.index, selection.positionMs)
+        }
+    }
+
+    private suspend fun playbackTracks(workId: Long): List<AudioTrack> {
+        val local = withContext(Dispatchers.IO) {
+            val detail = library.offlineDetail(workId) ?: return@withContext emptyList()
+            val expected = OfflineManifest.read(com.asmr.player.AsmrApp.instance, workId)?.tracks?.size
+            if (expected != null && detail.tracks.size < expected) emptyList() else detail.tracks
+        }
+        if (local.isNotEmpty()) return local
+        return repository.tracks(workId).getOrNull().orEmpty()
     }
 
     fun repairProject(project: DownloadProject) {
         viewModelScope.launch {
             val app = com.asmr.player.AsmrApp.instance
-            val manifest = OfflineManifest.read(app, project.workId) ?: return@launch
-            val downloads = library.findDownloads(manifest.tracks.map { it.hash })
-            val missing = manifest.audioTracks().filter { track ->
+            val manifest = OfflineManifest.read(app, project.workId)
+            val remote = repository.detail(project.workId, preferCache = false).getOrNull()
+            val expected = remote?.tracks?.takeIf { it.isNotEmpty() } ?: manifest?.audioTracks()
+                ?: return@launch
+            if (remote != null) {
+                val fresh = OfflineManifest.of(remote, remote.tracks)
+                OfflineManifest.write(app, fresh)
+                WorkCache.saveMeta(app, project.workId, OfflineManifest.metaJson(fresh))
+                OfflineCacheSync.ensureAssets(app, fresh)
+            } else {
+                manifest?.let { OfflineCacheSync.ensureAssets(app, it) }
+            }
+            val downloads = library.findDownloads(expected.map { it.hash })
+            val missing = expected.filter { track ->
                 val entity = downloads[track.hash]
                 entity == null || entity.state != DownloadState.DONE ||
                     !DownloadStorage.isReadable(app, entity.storedLocation())
             }
-            if (missing.isNotEmpty()) downloadManager.enqueueAll(missing, manifest.coverPath)
-            OfflineCacheSync.ensureAssets(app, manifest)
+            if (missing.isNotEmpty()) {
+                val cover = remote?.work?.coverPath?.takeIf { it.isNotBlank() }
+                    ?: manifest?.coverPath
+                    ?: project.coverPath
+                downloadManager.enqueueAll(missing, cover, remote?.work)
+            }
+            if (remote != null) OfflineCacheSync.markUpstreamSynced(project.workId)
+            OfflineCacheSync.verifyAll(app, library)
             OfflineCacheSync.repairScriptsNow(app, library, project.workId)
             OfflineCacheSync.verifyAll(app, library)
         }
     }
 
     fun deleteProject(project: DownloadProject) {
-        viewModelScope.launch { library.deleteWorkDownloads(project.workId, project.entries) }
+        viewModelScope.launch {
+            project.entries.forEach { DownloadRuntime.cancel(it.trackHash) }
+            library.deleteWorkDownloads(project.workId, project.entries)
+        }
     }
 
     fun retryDownload(entity: DownloadEntity) {
         downloadManager.cancel(entity.trackHash)
-        downloadManager.enqueue(
-            com.asmr.player.domain.AudioTrack(
-                hash = entity.trackHash,
-                workId = entity.workId,
-                workTitle = entity.workTitle,
-                title = entity.trackTitle,
-                streamUrl = entity.sourceUrl,
-                downloadUrl = entity.sourceUrl,
-                durationSec = 0.0,
-                size = entity.totalBytes,
-                // 重试时也要保留版本目录，否则重下的记录 folders 为空，
-                // 与同一作品其它音轨版本目录不一致，续播分组会对不上。
-                folders = entity.folders.split(" / ").filter { it.isNotBlank() },
-            ),
-            entity.coverPath,
-        )
+        downloadManager.enqueue(offlineTrack(entity), entity.coverPath)
+    }
+
+    private fun offlineTrack(entity: DownloadEntity): AudioTrack {
+        val folders = entity.folders.split(" / ").filter { it.isNotBlank() }
+        val scripts = buildList {
+            if (entity.scriptPath.isNotBlank()) {
+                val url = if (entity.scriptPath.startsWith("content:")) entity.scriptPath
+                else "file://${entity.scriptPath}"
+                add(ScriptRef(url, entity.trackTitle, folders))
+            }
+            addAll(ScriptRef.decode(entity.scripts))
+        }
+        return AudioTrack(
+            hash = entity.trackHash,
+            workId = entity.workId,
+            workTitle = entity.workTitle,
+            title = entity.trackTitle,
+            streamUrl = entity.sourceUrl,
+            downloadUrl = entity.sourceUrl,
+            durationSec = 0.0,
+            size = entity.totalBytes,
+            folders = folders,
+            localPath = entity.storedLocation(),
+            nsfw = entity.nsfw,
+            scripts = scripts,
+        ).let { it.copy(versionGroup = AudioOrdering.tag(it)) }
     }
 }
 

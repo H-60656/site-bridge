@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.File
 import com.nightread.pixiv.data.NovelListStore
 import com.nightread.pixiv.data.BackupManager
+import com.nightread.pixiv.data.CacheStatusStore
 import com.nightread.pixiv.data.Db
 import com.nightread.pixiv.data.DownloadManager
 import com.nightread.pixiv.data.DownloadStore
@@ -49,6 +50,9 @@ object Container {
         private set
 
     lateinit var downloads: DownloadStore
+        private set
+
+    lateinit var cacheStatus: CacheStatusStore
         private set
 
     lateinit var cache: TextCache
@@ -130,6 +134,7 @@ object Container {
         bookmarks = NovelListStore(db, "bookmarks")
         shelf = NovelListStore(db, "shelf")
         downloads = DownloadStore(db)
+        cacheStatus = CacheStatusStore(db)
         authorWorks = com.nightread.pixiv.data.AuthorWorksStore(db)
         cache = TextCache(context)
         tempCache = TempCache(context)
@@ -148,7 +153,7 @@ object Container {
         authorAudit = com.nightread.pixiv.data.AuthorAudit(repository, shelf, bookmarks, history, downloads, meta)
         offline = OfflineCache(api, images, db)
         safArchive = SafArchive(context, settings, images, meta, safIndex)
-        download = DownloadManager(repository, downloads, cache, images, offline, meta, safArchive, db)
+        download = DownloadManager(repository, downloads, cache, images, offline, meta, safArchive, db, cacheStatus)
         appScope.launch { runCatching { repository.flushPendingBookmarkDeletes() } }
         appScope.launch {
             safArchive.loadIndex()
@@ -156,8 +161,7 @@ object Container {
             if (moved > 0) Logx.i("SafArchive", "旧版平铺目录已迁移 $moved 本")
             safArchive.syncDisk()
             if (safArchive.dedupeDirs() > 0) safArchive.syncDisk()
-            if (safArchive.tidy(downloads.all()) > 0) safArchive.syncDisk()
-            download.flagMissing()
+            if (safArchive.enabled() && safArchive.tidy(download.archiveEntries()) > 0) safArchive.syncDisk()
             download.ensureShelfDownloads(shelf.all())
         }
         exporter = EpubExporter(context, repository)
@@ -225,7 +229,7 @@ object Container {
     suspend fun downloadAuthorMissing(authorId: Long): Int {
         if (authorId <= 0L) return 0
         val works = repository.authorWorks(authorId, 200, refresh = true)
-        val known = readableIds()
+        val known = cacheStatus.allCached().map { it.novelId }.toSet()
         val queue = mutableListOf<Pair<com.nightread.pixiv.net.Novel, Int>>()
         works.forEach { work ->
             val chapters = if (work.seriesId > 0L) {

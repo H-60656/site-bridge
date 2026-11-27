@@ -3,9 +3,12 @@ package com.asmr.player.ui.screens.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
@@ -65,10 +69,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asmr.player.BuildConfig
+import com.asmr.player.data.local.formatListeningDuration
+import com.asmr.player.data.prefs.AudioPreset
+import com.asmr.player.data.remote.EchState
+import com.asmr.player.data.remote.RouteResult
 import com.asmr.player.data.translate.TranslationConfig
 import com.asmr.player.data.translate.TranslationProvider
 import com.asmr.player.domain.SourceId
@@ -79,17 +88,26 @@ import com.asmr.player.ui.theme.InkCard
 import com.asmr.player.ui.theme.InkLine
 import com.asmr.player.ui.theme.TextSecondary
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    onOpenMoonVerify: () -> Unit = {},
     onBack: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val bytes by viewModel.downloadedBytes.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    LaunchedEffect(Unit) { viewModel.refreshTranslationCache() }
+    LaunchedEffect(Unit) {
+        viewModel.refreshTranslationCache()
+        viewModel.refreshStats()
+        while (true) {
+            delay(5_000L)
+            viewModel.refreshStats()
+        }
+    }
     val overlayPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.setSystemLyrics(Settings.canDrawOverlays(context))
     }
@@ -140,7 +158,7 @@ fun SettingsScreen(
 
             SettingCard(title = "备份与恢复") {
                 Text(
-                    text = "备份收藏（想看 / 在看 / 看完）、播放记录、作品信息与封面、全部设置；不包含音频文件与离线清单。",
+                    text = "备份收藏（想看 / 在看 / 看完）、播放记录、单曲书签、作品信息与封面、全部设置；不包含音频文件与离线清单。",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
@@ -209,7 +227,10 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     SourceId.entries.forEach { source ->
                         FilterChip(
                             selected = state.sourceId == source.id,
@@ -225,10 +246,21 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "切换后首页、搜索、详情与下载都按当前来源读取。ASMR Hentai 为直连新站，音轨与 AI 字幕按站点接口适配。",
+                    text = "切换后首页与搜索会立即改用当前资源站，详情、下载也按各自来源读取。ASMR Hentai 使用站点接口，ASMR Moon 直连 asmrmoon.com 的 AList 接口；若提示人机验证，可在下方打开站点验证页。",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
+                if (state.sourceId == SourceId.ASMR_MOON.id) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = onOpenMoonVerify) {
+                        Text("打开 Moon 验证页")
+                    }
+                    Text(
+                        text = "在验证页完成 Cloudflare 验证后点“完成并返回”，再回到首页重试。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -313,6 +345,193 @@ fun SettingsScreen(
             }
 
             Spacer(Modifier.height(12.dp))
+            SettingCard(title = "通道状态") {
+                val sourceId = SourceId.fromId(state.sourceId)
+                val kind = channelKind(
+                    sourceId,
+                    state.requestStarted,
+                    state.requestMode,
+                )
+                val echReady = state.echState == EchState.READY
+                val usesBuiltin = kind != ChannelKind.SITE
+                val echFailed = echReady && usesBuiltin && state.routeResult == RouteResult.FAILED
+                val echValue = when {
+                    !echReady -> echTitle(state.echState, state.echPort)
+                    !usesBuiltin -> echTitle(state.echState, state.echPort)
+                    state.routeResult == RouteResult.FAILED -> "本地就绪 · 请求失败"
+                    state.routeResult == RouteResult.BUILTIN_OK -> "本地就绪 · 请求成功"
+                    state.routeResult == RouteResult.BACKUP_OK -> "本地就绪 · 备用胜出"
+                    else -> echTitle(state.echState, state.echPort)
+                }
+                val echDetail = when {
+                    state.echState == EchState.STARTING -> "正在建立本地 ECH 代理"
+                    !usesBuiltin -> "当前 ${sourceId.label} 来源不使用内置通道"
+                    state.echState == EchState.UNAVAILABLE -> "内置通道不可用，将尝试备用接口或直连"
+                    echFailed -> "本地代理已监听，但最近内置请求失败"
+                    state.routeResult == RouteResult.BUILTIN_OK -> "最近一次请求由内置通道完成"
+                    state.routeResult == RouteResult.BACKUP_OK -> "备用接口胜出，内置通道未验证"
+                    else -> "TLS 1.3 + ECH 本地代理已监听，尚未验证上游"
+                }
+                val routeValue = when {
+                    kind == ChannelKind.SITE -> channelTitle(kind, sourceId)
+                    state.routeResult == RouteResult.IDLE -> channelTitle(ChannelKind.PENDING)
+                    else -> "${channelTitle(kind)} · ${requestResultTitle(kind, state.routeResult)}"
+                }
+                val channelDetail = when {
+                    kind == ChannelKind.SITE -> "${sourceId.label} 不经过 ECH 或备用接口"
+                    state.routeResult == RouteResult.FAILED -> "最近一次请求失败，内置直连与备用接口均未成功"
+                    state.routeResult == RouteResult.BUILTIN_OK -> "请求优先走本地 ECH 代理"
+                    state.routeResult == RouteResult.BACKUP_OK -> "备用接口胜出，当前使用 ${state.draftBaseUrl.ifBlank { "已保存地址" }}"
+                    echReady -> "打开首页或刷新后开始检测"
+                    else -> "ECH 未就绪，内置直连可能被上游拦截"
+                }
+                val backupConfigured = state.draftBaseUrl.isNotBlank()
+                val backupValue = when {
+                    !backupConfigured -> "未配置"
+                    state.testOk == true -> "已配置 · 测试通过"
+                    state.testOk == false -> "已配置 · 测试失败"
+                    else -> "已配置 · 未测试"
+                }
+                ChannelRow(
+                    label = "内置通道",
+                    value = echValue,
+                    detail = echDetail,
+                    tone = when {
+                        state.echState == EchState.STARTING -> TextSecondary
+                        kind == ChannelKind.SITE -> TextSecondary
+                        state.echState == EchState.UNAVAILABLE || echFailed -> MaterialTheme.colorScheme.error
+                        state.routeResult == RouteResult.BACKUP_OK -> Color(0xFFE8A33D)
+                        state.echState == EchState.READY -> Coral
+                        else -> TextSecondary
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                ChannelRow(
+                    label = "上次请求通道",
+                    value = routeValue,
+                    detail = channelDetail,
+                    tone = when {
+                        kind == ChannelKind.SITE -> Coral
+                        state.routeResult == RouteResult.FAILED -> MaterialTheme.colorScheme.error
+                        kind == ChannelKind.PENDING -> TextSecondary
+                        kind == ChannelKind.BACKUP -> Color(0xFFE8A33D)
+                        else -> Coral
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                ChannelRow(
+                    label = "备用接口",
+                    value = backupValue,
+                    detail = if (backupConfigured) {
+                        "内置通道失败时并行兜底"
+                    } else {
+                        "填写地址后可参与通道竞争"
+                    },
+                    tone = when {
+                        !backupConfigured -> TextSecondary
+                        state.testOk == false -> MaterialTheme.colorScheme.error
+                        state.testOk == true -> Coral
+                        else -> Color(0xFFE8A33D)
+                    },
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = viewModel::probeChannel,
+                        enabled = !state.channelTesting,
+                    ) {
+                        if (state.channelTesting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.5.dp,
+                                color = Coral,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(if (state.channelTesting) "检测中…" else "检测当前通道", color = Coral)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "探测内置节点与隧道冷却状态",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+                state.channelMessage?.let { message ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (state.channelOk) {
+                            true -> Coral
+                            false -> MaterialTheme.colorScheme.error
+                            null -> TextSecondary
+                        },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            SettingCard(title = "音频增强") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "音量增益",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = "+${state.audioGainDb} dB",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (state.audioGainDb > 0) Coral else TextSecondary,
+                    )
+                }
+                Slider(
+                    value = state.audioGainDb.toFloat(),
+                    onValueChange = { viewModel.setAudioGainDb(it.roundToInt()) },
+                    valueRange = 0f..12f,
+                    steps = 11,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Coral,
+                        activeTrackColor = Coral,
+                        inactiveTrackColor = InkLine,
+                    ),
+                )
+                Text(
+                    text = "均衡预设",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AudioPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = state.audioPreset == preset.id,
+                            onClick = { viewModel.setAudioPreset(preset.id) },
+                            label = { Text(preset.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = Coral.copy(alpha = 0.2f),
+                                selectedLabelColor = Coral,
+                                labelColor = TextSecondary,
+                            ),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "只调整播放输出，不修改文件；设备不支持音频效果时会自动跳过。增益过高可能削顶，建议从 +3 dB 起试。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
             SettingCard(title = "播放偏好") {
                 SwitchRow(
                     title = "模糊敏感封面",
@@ -351,7 +570,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 SwitchRow(
                     title = "音质优先排序",
-                    subtitle = "音轨默认选最高音效，WAV/FLAC 靠前，无SE 版本扣分后置",
+                    subtitle = "按音效版本分组，组内按章节和序号自然排列，无SE 版本扣分后置",
                     checked = state.audioQualityFirst,
                     onCheckedChange = viewModel::setAudioQualityFirst,
                 )
@@ -386,7 +605,7 @@ fun SettingsScreen(
             SettingCard(title = "字幕与元数据翻译") {
                 SwitchRow(
                     title = "启用自动翻译",
-                    subtitle = "默认开启；日文字幕整份翻译，火狐本地引擎也会自动翻译英文字幕；首页、搜索、详情和已下载作品的标题、社团、标签、声优、音轨自动翻译并持久化，同时标注原语言",
+                    subtitle = "默认开启；播放、播放队列和下载队列中的日文/英文字幕都会自动预翻译或整份翻译，火狐本地引擎也支持；首页、搜索、详情和已下载作品的标题、社团、标签、声优、音轨自动翻译并持久化，同时标注原语言",
                     checked = state.autoTranslateJapanese,
                     onCheckedChange = viewModel::setAutoTranslateJapanese,
                 )
@@ -418,18 +637,13 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 when (provider) {
-                    TranslationProvider.FREE,
-                    TranslationProvider.BING,
-                    TranslationProvider.SOGOU,
-                    TranslationProvider.YOUDAO,
-                    TranslationProvider.MYMEMORY,
                     TranslationProvider.FIREFOX -> Unit
                     TranslationProvider.DEEPL -> {
                         TranslationField(
                             label = "DeepL API Key",
                             value = state.translationApiKey,
                             onValueChange = viewModel::setTranslationApiKey,
-                            placeholder = "以 :fx 结尾的是免费版 Key",
+                            placeholder = "以 :fx 结尾的是 DeepL API Free 套餐 Key",
                             password = true,
                         )
                     }
@@ -478,7 +692,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                if (!provider.free) {
+                if (provider != TranslationProvider.FIREFOX) {
                     Spacer(Modifier.height(8.dp))
                     TranslationField(
                         label = "反代地址（可选）",
@@ -490,12 +704,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = when (provider) {
-                        TranslationProvider.FREE -> "无需 Key、无需登录；优先 Bing，失败切搜狗，再切有道、MyMemory。"
-                        TranslationProvider.BING -> "无需 Key、无需登录；Bing 网页翻译接口，自动获取短期令牌，令牌失效会刷新。"
-                        TranslationProvider.SOGOU -> "无需 Key、无需登录；搜狗网页翻译接口，先取会话 Cookie，再按句提交。"
-                        TranslationProvider.YOUDAO -> "无需 Key、无需登录；有道翻译演示接口，适合日译中，频率过高会限流。"
-                        TranslationProvider.MYMEMORY -> "无需 Key、无需登录；MyMemory 公共翻译接口，匿名额度有限，超限会提示。"
-                        TranslationProvider.DEEPL -> "免费版每月约 50 万字符，Key 以 :fx 结尾会自动走 api-free.deepl.com。"
+                        TranslationProvider.DEEPL -> "DeepL API，Key 以 :fx 结尾会自动走 api-free.deepl.com；仅支持官方 API。"
                         TranslationProvider.BAIDU -> "在百度翻译开放平台申请通用文本翻译的 AppID 与密钥，按字符计费。"
                         TranslationProvider.GOOGLE -> "Google Cloud Translation v2，需要能访问 googleapis.com 的网络环境。"
                         TranslationProvider.OPENAI -> "任何兼容 /v1/chat/completions 的服务均可，模型名按服务商填写。"
@@ -508,8 +717,6 @@ fun SettingsScreen(
                 Text(
                     text = if (provider == TranslationProvider.FIREFOX) {
                         "全部在设备本地推理，不上传文本；首次翻译前会自动下载模型，下载完成后详情页可批量翻译。低端设备首次加载会稍慢。"
-                    } else if (provider.free) {
-                        "日文字幕会按句拆分后逐句翻译，最多 2 路并行，请求间隔约 600ms；免费接口不需要 Key 或登录，失败会自动重试。"
                     } else {
                         "反代地址留空走官方接口；填写后按服务商标准路径拼接。日文字幕会按句拆分后分批翻译（每批最多 4 句），最多 2 路并行，请求间隔约 600ms。"
                     },
@@ -623,7 +830,7 @@ fun SettingsScreen(
                     colors = SliderDefaults.colors(thumbColor = Coral, activeTrackColor = Coral),
                 )
                 Text(
-                    text = "横向位置 ${state.subtitleX}dp",
+                    text = "系统悬浮歌词横向位置 ${state.subtitleX}dp（0 为居中）",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -634,7 +841,7 @@ fun SettingsScreen(
                     colors = SliderDefaults.colors(thumbColor = Coral, activeTrackColor = Coral),
                 )
                 Text(
-                    text = "纵向位置 距底部 ${state.subtitleOffset}dp",
+                    text = "系统悬浮歌词纵向位置 距底部 ${state.subtitleOffset}dp",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -645,7 +852,7 @@ fun SettingsScreen(
                     colors = SliderDefaults.colors(thumbColor = Coral, activeTrackColor = Coral),
                 )
                 Text(
-                    text = "悬浮窗可直接拖动改位置；单击打开 App，长按关闭；窗内提供上一首 / 播放暂停 / 下一首 / 关闭按钮。",
+                    text = "横向 / 纵向位置只作用于系统级悬浮歌词；播放页内嵌字幕由页面布局决定。悬浮窗可直接拖动改位置；单击打开 App，长按关闭。",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
@@ -731,6 +938,62 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                     )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "累计收听",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = formatListeningDuration(state.listeningTotalMs),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "今天 ${formatListeningDuration(state.listeningTodayMs)} · 仅统计前台/后台实际播放时间",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                )
+                if (state.listeningDays.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "近 7 天",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val peak = state.listeningDays.maxOf { it.durationMs }.coerceAtLeast(1L)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        state.listeningDays.forEach { day ->
+                            val ratio = day.durationMs.toFloat() / peak.toFloat()
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(18.dp)
+                                        .height((4f + 32f * ratio).dp)
+                                        .background(
+                                            color = if (day.durationMs > 0L) Coral else InkLine,
+                                            shape = RoundedCornerShape(4.dp),
+                                        ),
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = listOf("一", "二", "三", "四", "五", "六", "日")[day.date.dayOfWeek.value - 1],
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -843,6 +1106,41 @@ private val SubtitlePalette = listOf(
     0xF3EC, 0xFFFFFF, 0xF6C6, 0xB8F2C9,
     0xA8D8FF, 0xFFC98A, 0xFFB4AB, 0xD9C2FF,
 )
+
+@Composable
+private fun ChannelRow(
+    label: String,
+    value: String,
+    detail: String,
+    tone: Color,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .background(tone, CircleShape),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyLarge,
+                color = tone,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+        }
+    }
+}
 
 @Composable
 private fun SettingCard(

@@ -10,6 +10,7 @@ import com.asmr.player.data.remote.BaseUrl
 import com.asmr.player.data.remote.EchTunnel
 import com.asmr.player.data.remote.SourceMode
 import com.asmr.player.domain.AudioTrack
+import com.asmr.player.domain.SourceId
 import com.asmr.player.domain.orderedForPlayback
 import com.asmr.player.download.AudioSniffer
 import com.asmr.player.download.DownloadFiles
@@ -38,7 +39,9 @@ object MediaItemFactory {
         displayWorkTitle: String = track.workTitle,
     ): MediaItem {
         val localUri = validLocalUri(localPath)
-        val remoteUri = if (mode == SourceMode.PROXY && BaseUrl.isUsable(baseUrl)) {
+        val remoteUri = if (SourceId.isMoon(track.workId)) {
+            Uri.parse(EchTunnel.wrap(track.streamUrl))
+        } else if (mode == SourceMode.PROXY && BaseUrl.isUsable(baseUrl)) {
             Uri.parse(ApiUrls.stream(baseUrl, track.streamUrl))
         } else {
             Uri.parse(EchTunnel.wrap(track.streamUrl))

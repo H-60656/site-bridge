@@ -1,12 +1,15 @@
 package com.asmr.player.data.repo
 
 import com.asmr.player.AsmrApp
+import com.asmr.player.data.local.MoonPathIndex
 import com.asmr.player.data.local.WorkCache
 import com.asmr.player.data.local.WorkDetailCache
 import com.asmr.player.data.prefs.SettingsStore
 import com.asmr.player.data.remote.AsmrHentaiSource
+import com.asmr.player.data.remote.AsmrMoonSource
 import com.asmr.player.data.remote.PopularRequest
 import com.asmr.player.data.remote.ScriptHttp
+import com.asmr.player.data.remote.RouteResult
 import com.asmr.player.data.remote.SourceMode
 import com.asmr.player.data.remote.UpstreamHttpException
 import com.asmr.player.data.remote.SourceRouter
@@ -18,6 +21,7 @@ import com.asmr.player.domain.SourceId
 import com.asmr.player.domain.WorkDetail
 import com.asmr.player.domain.WorkItem
 import com.asmr.player.domain.WorkPage
+import com.asmr.player.domain.searchWorkId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -39,16 +43,25 @@ class AsmrRepository(
 ) {
 
     val mode: StateFlow<SourceMode> = router.mode
+    val routed: StateFlow<Boolean> = router.requested
+    val routeResult: StateFlow<RouteResult> = router.lastResult
     val sourceId: Flow<SourceId> = settings.settings.map { SourceId.fromId(it.sourceId) }
 
     private val hentai = AsmrHentaiSource()
+    private val moon = AsmrMoonSource(
+        index = MoonPathIndex(
+            AsmrApp.instance.getSharedPreferences("moon_index", android.content.Context.MODE_PRIVATE),
+        ),
+    )
 
     private val detailBrokenUntil = AtomicLong(0L)
 
-    suspend fun works(page: Int): Result<WorkPage> {
-        val source = SourceId.fromId(settings.settings.first().sourceId)
+    suspend fun works(page: Int, source: SourceId): Result<WorkPage> {
         if (source == SourceId.ASMR_HENTAI) {
             return resultOf { hentai.works(page).toPage() }.onSuccess { cachePage(it) }
+        }
+        if (source == SourceId.ASMR_MOON) {
+            return resultOf { moon.works(page).toPage() }.onSuccess { cachePage(it) }
         }
         return resultOf {
             router.call(
@@ -58,10 +71,17 @@ class AsmrRepository(
         }.onSuccess { cachePage(it) }
     }
 
-    suspend fun search(query: String, page: Int): Result<WorkPage> {
-        val source = SourceId.fromId(settings.settings.first().sourceId)
+    suspend fun search(query: String, page: Int, source: SourceId): Result<WorkPage> {
+        searchWorkId(query, source, page)?.let { id ->
+            detail(id).getOrNull()?.let { detail ->
+                return Result.success(WorkPage(items = listOf(detail.work), page = 1, totalCount = 1))
+            }
+        }
         if (source == SourceId.ASMR_HENTAI) {
             return resultOf { hentai.search(query, page).toPage() }.onSuccess { cachePage(it) }
+        }
+        if (source == SourceId.ASMR_MOON) {
+            return resultOf { moon.search(query, page).toPage() }.onSuccess { cachePage(it) }
         }
         return resultOf {
             router.call(
@@ -71,10 +91,12 @@ class AsmrRepository(
         }.onSuccess { cachePage(it) }
     }
 
-    suspend fun recommendations(favoriteCodes: List<String>): Result<List<WorkItem>> {
-        val source = SourceId.fromId(settings.settings.first().sourceId)
+    suspend fun recommendations(favoriteCodes: List<String>, source: SourceId): Result<List<WorkItem>> {
         if (source == SourceId.ASMR_HENTAI) {
             return resultOf { hentai.recommendations(favoriteCodes).map { it.toWorkItem() } }
+        }
+        if (source == SourceId.ASMR_MOON) {
+            return resultOf { moon.recommendations().map { it.toWorkItem() } }
         }
         return resultOf {
             val page: com.asmr.player.data.remote.WorkPageDto = router.call(
@@ -87,6 +109,7 @@ class AsmrRepository(
 
     suspend fun detail(id: Long, preferCache: Boolean = true): Result<WorkDetail> {
         if (SourceId.isHentai(id)) return hentaiDetail(id, preferCache)
+        if (SourceId.isMoon(id)) return moonDetail(id, preferCache)
         val context = AsmrApp.instance
         if (preferCache) {
             WorkDetailCache.readFresh(context, id, DETAIL_TTL_MS)?.let { return Result.success(it) }
@@ -135,6 +158,29 @@ class AsmrRepository(
             return result
         }
         AppLog.i("DETAIL", "使用本地兜底 work=$id 轨道=${fallback.tracks.size}")
+        cacheDetail(context, fallback)
+        return Result.success(fallback)
+    }
+
+    private suspend fun moonDetail(id: Long, preferCache: Boolean): Result<WorkDetail> {
+        val context = AsmrApp.instance
+        if (preferCache) {
+            WorkDetailCache.readFresh(context, id, DETAIL_TTL_MS)?.let { return Result.success(it) }
+        }
+        val result = resultOf {
+            val work = moon.work(id)
+            val tracks = ordered(moon.tracks(id).toAudioTracks(work.hasSubtitle))
+            WorkDetail(
+                work = work.toWorkItem(),
+                tracks = tracks,
+                authorNames = work.vas.map { it.name }.filter { it.isNotBlank() },
+                price = work.price,
+                rateCount = work.rateCount,
+            )
+        }
+        result.onSuccess { cacheDetail(context, it) }
+        if (result.isSuccess) return result
+        val fallback = WorkDetailCache.read(context, id) ?: fallbackDetail(id) ?: return result
         cacheDetail(context, fallback)
         return Result.success(fallback)
     }
@@ -272,10 +318,16 @@ class AsmrRepository(
         if (SourceId.isHentai(id)) {
             return resultOf { ordered(hentaiTracks(id)) }
         }
+        if (SourceId.isMoon(id)) {
+            return resultOf {
+                val work = moon.work(id)
+                ordered(moon.tracks(id).toAudioTracks(work.hasSubtitle))
+            }
+        }
         return resultOf {
             router.call(
                 direct = { ordered(tracks(id).toAudioTracks()) },
-                proxy = { tracks(id).tracks.map { it.toAudioTrack() } },
+                proxy = { ordered(tracks(id).tracks.map { it.toAudioTrack() }) },
             )
         }
     }
@@ -286,11 +338,16 @@ class AsmrRepository(
         return hentaiScripts(code, hentai.tracks(id).toAudioTracks(work.hasSubtitle))
     }
 
-    suspend fun health(): Result<Unit> {
-        val source = SourceId.fromId(settings.settings.first().sourceId)
+    suspend fun health(source: SourceId): Result<Unit> {
         if (source == SourceId.ASMR_HENTAI) {
             return resultOf {
                 hentai.works(1)
+                Unit
+            }
+        }
+        if (source == SourceId.ASMR_MOON) {
+            return resultOf {
+                moon.works(1)
                 Unit
             }
         }

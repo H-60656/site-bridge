@@ -4,6 +4,7 @@ import com.asmr.player.data.remote.TrackDto
 import com.asmr.player.data.remote.TrackNodeDto
 import com.asmr.player.data.remote.Upstream
 import com.asmr.player.data.remote.WorkDto
+import com.asmr.player.domain.AudioOrdering
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.domain.SourceId
@@ -16,7 +17,7 @@ fun WorkDto.toWorkItem(): WorkItem {
         ?.label
         ?.takeIf { it.isNotBlank() }
         ?: languageEditions.firstOrNull()?.label?.takeIf { it.isNotBlank() }
-    val hentai = SourceId.isHentai(id)
+    val source = SourceId.ofId(id)
     val directCover = mainCoverUrl?.takeIf { it.isNotBlank() }
         ?: coverUrl?.takeIf { it.isNotBlank() }
     val directThumb = thumbnailCoverUrl?.takeIf { it.isNotBlank() }
@@ -31,8 +32,16 @@ fun WorkDto.toWorkItem(): WorkItem {
         dlCount = dlCount,
         rate = rate,
         tags = tags.map { it.name }.filter { it.isNotBlank() }.take(4),
-        coverPath = if (hentai) directCover ?: Upstream.coverUrl(id, "main") else Upstream.coverUrl(id, "main"),
-        thumbPath = if (hentai) directThumb ?: Upstream.coverUrl(id, "240x240") else Upstream.coverUrl(id, "240x240"),
+        coverPath = if (source != SourceId.ASMR_ONE) {
+            directCover.orEmpty()
+        } else {
+            Upstream.coverUrl(id, "main")
+        },
+        thumbPath = if (source != SourceId.ASMR_ONE) {
+            directThumb.orEmpty()
+        } else {
+            Upstream.coverUrl(id, "240x240")
+        },
         languageLabel = editionLabel,
         hasSubtitle = hasSubtitle,
     )
@@ -48,8 +57,7 @@ fun TrackDto.toAudioTrack(): AudioTrack = AudioTrack(
     durationSec = duration,
     size = size,
     folders = folders,
-    versionGroup = folders.joinToString(" / "),
-)
+).let { it.copy(versionGroup = AudioOrdering.tag(it)) }
 
 fun List<TrackNodeDto>.toAudioTracks(hasSubtitle: Boolean = false): List<AudioTrack> {
     val scripts = mutableMapOf<String, MutableList<ScriptRef>>()
@@ -97,8 +105,7 @@ fun List<TrackNodeDto>.toAudioTracks(hasSubtitle: Boolean = false): List<AudioTr
                         durationSec = node.duration,
                         size = node.size,
                         folders = folders,
-                        versionGroup = folders.joinToString(" / ").ifBlank { "默认" },
-                    )
+                    ).let { it.copy(versionGroup = AudioOrdering.tag(it)) }
                     audios += track
                     val folder = folderKey(folders)
                     val folderList = folderAudios.getOrPut(folder) { mutableListOf() }

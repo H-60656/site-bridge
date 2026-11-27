@@ -5,6 +5,9 @@ import android.net.Uri
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -15,6 +18,20 @@ import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+
+enum class EchState { STARTING, READY, UNAVAILABLE }
+
+data class TunnelProbeNode(
+    val ip: String,
+    val handshake: Boolean,
+    val status: Int,
+    val error: String,
+)
+
+data class TunnelProbe(
+    val nodes: List<TunnelProbeNode>,
+    val dynamicEch: Boolean,
+)
 
 object EchTunnel {
 
@@ -29,6 +46,8 @@ object EchTunnel {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
+    private val _state = MutableStateFlow(EchState.STARTING)
+    val state: StateFlow<EchState> = _state.asStateFlow()
     @Volatile private var port = 0
     private val echByHost = java.util.concurrent.ConcurrentHashMap<String, EchEntry>()
     private val echLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
@@ -58,10 +77,12 @@ object EchTunnel {
     private data class EchEntry(val value: String, val at: Long, val ttlMs: Long)
 
     val ready: Boolean get() = port > 0
+    val localPort: Int get() = port
 
     fun start() {
         if (started) return
         started = true
+        _state.value = EchState.STARTING
         thread(name = "ech-tunnel", isDaemon = true) {
             runCatching { boot() }
         }
@@ -70,10 +91,14 @@ object EchTunnel {
     private fun boot() {
         var socketServer: ServerSocket? = null
         try {
-            if (!EchNative.available) return
+            if (!EchNative.available) {
+                _state.value = EchState.UNAVAILABLE
+                return
+            }
             val server = ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
             socketServer = server
             port = server.localPort
+            _state.value = EchState.READY
             prefetch(Upstream.API_HOST)
             prefetch(Upstream.MEDIA_HOST)
             while (!server.isClosed) {
@@ -95,6 +120,7 @@ object EchTunnel {
             // 否则隧道会永久卡在"已启动"状态、再也不会重试；同时关闭监听 socket。
             runCatching { socketServer?.close() }
             port = 0
+            _state.value = EchState.UNAVAILABLE
             started = false
         }
     }
@@ -149,6 +175,32 @@ object EchTunnel {
     }
 
     private fun keyOf(host: String, ip: String): String = "$host@$ip"
+
+    fun probe(host: String): TunnelProbe {
+        if (!EchNative.available) return TunnelProbe(emptyList(), false)
+        val ech = echConfigFor(host)
+        val dynamic = echByHost[host]?.value == ech
+        val ips = SeedProvider.addresses(host)
+            .ifEmpty { SeedProvider.refreshThrottled(host) }
+            .take(MAX_OPEN)
+        val nodes = ips.map { ip ->
+            awaitOpenSlot()
+            openGate.acquire()
+            val handle = try {
+                EchNative.open(host, "/api/works?page=1", ip, ech, null, USER_AGENT)
+            } finally {
+                openGate.release()
+            }
+            if (handle == 0L) {
+                TunnelProbeNode(ip, false, 0, EchNative.lastError() ?: "未知错误")
+            } else {
+                val status = runCatching { EchNative.status(handle) }.getOrDefault(0)
+                runCatching { EchNative.close(handle) }
+                TunnelProbeNode(ip, true, status, if (status in 200..299) "" else "HTTP $status")
+            }
+        }
+        return TunnelProbe(nodes, dynamic)
+    }
 
     private fun markBad(host: String, ip: String) {
         if (ipFailedAt.size > 200) ipFailedAt.clear()

@@ -106,6 +106,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_author_works_author ON author_works(author_id)")
         db.execSQL(
             """
+            CREATE TABLE IF NOT EXISTS chapter_cache (
+                novel_id INTEGER PRIMARY KEY,
+                series_id INTEGER DEFAULT 0,
+                chapter_index INTEGER DEFAULT 0,
+                state TEXT NOT NULL DEFAULT 'cached',
+                reason TEXT DEFAULT '',
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_chapter_cache_series ON chapter_cache(series_id, state)")
+        db.execSQL(
+            """
             CREATE TABLE IF NOT EXISTS offline_images (
                 url_hash TEXT NOT NULL,
                 novel_id INTEGER NOT NULL,
@@ -199,6 +212,27 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
             addColumnIfMissing(db, "history", "series_id", "INTEGER DEFAULT 0")
             addColumnIfMissing(db, "history", "series_title", "TEXT")
         }
+        if (oldVersion < 10) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS chapter_cache (
+                    novel_id INTEGER PRIMARY KEY,
+                    series_id INTEGER DEFAULT 0,
+                    chapter_index INTEGER DEFAULT 0,
+                    state TEXT NOT NULL DEFAULT 'cached',
+                    reason TEXT DEFAULT '',
+                    updated_at INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_chapter_cache_series ON chapter_cache(series_id, state)")
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO chapter_cache (novel_id,series_id,chapter_index,state,reason,updated_at)
+                SELECT novel_id,series_id,chapter_index,'cached','',updated_at FROM downloads WHERE state='done'
+                """.trimIndent(),
+            )
+        }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, type: String) {
@@ -224,6 +258,6 @@ class Db(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
 
     companion object {
         private const val NAME = "nightread.db"
-        private const val VERSION = 9
+        private const val VERSION = 10
     }
 }

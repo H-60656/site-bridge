@@ -1,6 +1,7 @@
 package com.asmr.player.player
 
 import com.asmr.player.data.repo.AsmrRepository
+import com.asmr.player.domain.SourceId
 import com.asmr.player.util.AppLog
 
 data class LanguageRecommendation(
@@ -50,7 +51,7 @@ object LanguageVersionAdvisor {
         if (currentTitle.isBlank()) return null
         val base = baseTitle(currentTitle)
         if (base.length < 2) return null
-        val key = normalize(base)
+        val key = SourceId.ofId(currentWorkId).id + "|" + normalize(base)
         if (key.length < 2) return null
         val cached = cache[key]
         if (cached != null) {
@@ -59,7 +60,7 @@ object LanguageVersionAdvisor {
         }
 
         val currentLang = languageOf(currentTitle)?.first ?: languageOf(base)?.first
-        val page = repository.search(base, 1).getOrNull()
+        val page = repository.search(base, 1, SourceId.ofId(currentWorkId)).getOrNull()
         if (page == null) {
             AppLog.w("LANG", "搜索失败 base=$base")
             return null

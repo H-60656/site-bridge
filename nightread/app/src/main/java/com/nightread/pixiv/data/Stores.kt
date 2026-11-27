@@ -3,6 +3,8 @@ package com.nightread.pixiv.data
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import com.nightread.pixiv.net.Novel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 data class HistoryEntry(
     val novelId: Long,
@@ -269,6 +271,27 @@ data class DownloadEntry(
     val attempts: Int = 0,
 )
 
+fun DownloadEntry.toNovel(): Novel = Novel(
+    id = novelId,
+    title = title,
+    authorId = authorId,
+    authorName = authorName,
+    authorAvatar = "",
+    caption = "",
+    coverUrl = cover,
+    tags = emptyList(),
+    createDate = "",
+    pageCount = 0,
+    textLength = 0,
+    bookmarkCount = 0,
+    isBookmarked = false,
+    seriesId = seriesId,
+    seriesTitle = seriesTitle,
+    xRestrict = 0,
+    language = "",
+    publishedAt = "",
+)
+
 data class SafRow(
     val novelId: Long,
     val folder: String,
@@ -302,6 +325,22 @@ class SafIndexStore(private val db: Db) {
             }
         }
         return rows
+    }
+
+    fun find(novelId: Long): SafRow? = db.readableDatabase.rawQuery(
+        "SELECT novel_id,folder,dir_doc,text_doc,cover_doc,images_doc,checked_at FROM saf_files WHERE novel_id=?",
+        arrayOf(novelId.toString()),
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) return@use null
+        SafRow(
+            novelId = cursor.getLong(0),
+            folder = cursor.getString(1) ?: "",
+            dirDoc = cursor.getString(2) ?: "",
+            textDoc = cursor.getString(3) ?: "",
+            coverDoc = cursor.getString(4) ?: "",
+            imagesDoc = cursor.getString(5) ?: "",
+            checkedAt = cursor.getLong(6),
+        )
     }
 
     fun put(row: SafRow) {
@@ -357,6 +396,28 @@ class DownloadStore(private val db: Db) {
         return result
     }
 
+    fun find(novelId: Long): DownloadEntry? = db.readableDatabase.rawQuery(
+        "SELECT novel_id,series_id,series_title,title,chapter_index,cover,updated_at,state,error,attempts,author_id,author_name " +
+            "FROM downloads WHERE novel_id=?",
+        arrayOf(novelId.toString()),
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) return@use null
+        DownloadEntry(
+            novelId = cursor.getLong(0),
+            seriesId = cursor.getLong(1),
+            seriesTitle = cursor.getString(2) ?: "",
+            title = cursor.getString(3) ?: "",
+            chapterIndex = cursor.getInt(4),
+            cover = cursor.getString(5) ?: "",
+            updatedAt = cursor.getLong(6),
+            state = cursor.getString(7) ?: "done",
+            error = cursor.getString(8) ?: "",
+            attempts = cursor.getInt(9),
+            authorId = cursor.getLong(10),
+            authorName = cursor.getString(11) ?: "",
+        )
+    }
+
     fun add(novel: Novel, chapterIndex: Int, state: String = "done") {
         val values = ContentValues().apply {
             put("state", state)
@@ -377,6 +438,12 @@ class DownloadStore(private val db: Db) {
 
     fun remove(novelId: Long) {
         db.writableDatabase.delete("downloads", "novel_id=?", arrayOf(novelId.toString()))
+    }
+
+    fun removeAll(novelIds: List<Long>) {
+        if (novelIds.isEmpty()) return
+        val ids = novelIds.distinct().joinToString(",")
+        db.writableDatabase.delete("downloads", "novel_id IN ($ids)", null)
     }
 
     fun removeSeries(seriesId: Long) {
@@ -445,6 +512,149 @@ class DownloadStore(private val db: Db) {
 
     fun clear() {
         db.writableDatabase.delete("downloads", null, null)
+    }
+}
+
+
+data class CacheEntry(
+    val novelId: Long,
+    val seriesId: Long,
+    val chapterIndex: Int,
+    val state: String,
+)
+
+data class CachedChapter(
+    val novel: Novel,
+    val chapterIndex: Int,
+)
+
+class CacheStatusStore(private val db: Db) {
+
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision
+
+    fun setCached(novel: Novel, chapterIndex: Int) {
+        setCached(novel.id, novel.seriesId, chapterIndex)
+    }
+
+    fun setCached(novelId: Long, seriesId: Long, chapterIndex: Int) {
+        val existing = db.readableDatabase.rawQuery(
+            "SELECT series_id,chapter_index,state FROM chapter_cache WHERE novel_id=?",
+            arrayOf(novelId.toString()),
+        ).use { cursor ->
+            if (cursor.moveToFirst()) Triple(cursor.getLong(0), cursor.getInt(1), cursor.getString(2)) else null
+        }
+        if (existing?.third == "cached" && existing.first == seriesId && existing.second == chapterIndex) return
+        val values = ContentValues().apply {
+            put("novel_id", novelId)
+            put("series_id", seriesId)
+            put("chapter_index", chapterIndex)
+            put("state", "cached")
+            put("reason", "")
+            put("updated_at", System.currentTimeMillis())
+        }
+        db.writableDatabase.insertWithOnConflict("chapter_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        _revision.value += 1
+    }
+
+    fun markMissing(novelId: Long, reason: String = "缓存文件已丢失"): Boolean {
+        val values = ContentValues().apply {
+            put("state", "missing")
+            put("reason", reason)
+            put("updated_at", System.currentTimeMillis())
+        }
+        val changed = db.writableDatabase.update("chapter_cache", values, "novel_id=?", arrayOf(novelId.toString())) > 0
+        if (changed) _revision.value += 1
+        return changed
+    }
+
+    fun remove(novelId: Long) {
+        if (db.writableDatabase.delete("chapter_cache", "novel_id=?", arrayOf(novelId.toString())) > 0) {
+            _revision.value += 1
+        }
+    }
+
+    fun removeAll(novelIds: List<Long>) {
+        if (novelIds.isEmpty()) return
+        val ids = novelIds.distinct().joinToString(",")
+        if (db.writableDatabase.delete("chapter_cache", "novel_id IN ($ids)", null) > 0) {
+            _revision.value += 1
+        }
+    }
+
+    fun clear() {
+        if (db.writableDatabase.delete("chapter_cache", null, null) > 0) {
+            _revision.value += 1
+        }
+    }
+
+    fun find(novelId: Long): CacheEntry? = db.readableDatabase.rawQuery(
+        "SELECT novel_id,series_id,chapter_index,state FROM chapter_cache WHERE novel_id=?",
+        arrayOf(novelId.toString()),
+    ).use { cursor ->
+        if (cursor.moveToFirst()) CacheEntry(cursor.getLong(0), cursor.getLong(1), cursor.getInt(2), cursor.getString(3))
+        else null
+    }
+
+    fun hasCached(novelId: Long): Boolean = db.readableDatabase.rawQuery(
+        "SELECT 1 FROM chapter_cache WHERE novel_id=? AND state='cached'",
+        arrayOf(novelId.toString()),
+    ).use { it.moveToFirst() }
+
+    fun cachedForChapters(ids: Set<Long>): Set<Long> {
+        if (ids.isEmpty()) return emptySet()
+        val result = HashSet<Long>()
+        val selection = ids.joinToString(",")
+        db.readableDatabase.rawQuery(
+            "SELECT novel_id FROM chapter_cache WHERE state='cached' AND novel_id IN ($selection)",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) result.add(cursor.getLong(0))
+        }
+        return result
+    }
+
+    fun cachedForSeries(seriesId: Long): Set<Long> {
+        if (seriesId <= 0L) return emptySet()
+        val result = HashSet<Long>()
+        db.readableDatabase.rawQuery(
+            "SELECT novel_id FROM chapter_cache WHERE state='cached' AND series_id=?",
+            arrayOf(seriesId.toString()),
+        ).use { cursor ->
+            while (cursor.moveToNext()) result.add(cursor.getLong(0))
+        }
+        return result
+    }
+
+    fun cachedForNovel(novelId: Long): Set<Long> = if (hasCached(novelId)) setOf(novelId) else emptySet()
+
+    fun entriesForSeries(seriesId: Long): List<CacheEntry> {
+        if (seriesId <= 0L) return emptyList()
+        val result = mutableListOf<CacheEntry>()
+        db.readableDatabase.rawQuery(
+            "SELECT novel_id,series_id,chapter_index,state FROM chapter_cache WHERE state='cached' AND series_id=? ORDER BY chapter_index ASC",
+            arrayOf(seriesId.toString()),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(CacheEntry(cursor.getLong(0), cursor.getLong(1), cursor.getInt(2), cursor.getString(3)))
+            }
+        }
+        return result
+    }
+
+    fun entriesForNovel(novelId: Long): List<CacheEntry> = find(novelId)?.takeIf { it.state == "cached" }?.let { listOf(it) } ?: emptyList()
+
+    fun allCached(): List<CacheEntry> {
+        val result = mutableListOf<CacheEntry>()
+        db.readableDatabase.rawQuery(
+            "SELECT novel_id,series_id,chapter_index,state FROM chapter_cache WHERE state='cached'",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(CacheEntry(cursor.getLong(0), cursor.getLong(1), cursor.getInt(2), cursor.getString(3)))
+            }
+        }
+        return result
     }
 }
 

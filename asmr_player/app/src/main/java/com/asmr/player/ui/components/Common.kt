@@ -2,6 +2,7 @@ package com.asmr.player.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.asmr.player.ui.theme.Coral
+import com.asmr.player.ui.theme.Danger
 import com.asmr.player.ui.theme.Ink
 import com.asmr.player.ui.theme.TextSecondary
 import java.util.Locale
@@ -171,6 +173,8 @@ fun EmptyState(
     title: String,
     hint: String,
     modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -206,6 +210,47 @@ fun EmptyState(
             color = TextSecondary,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = onAction) {
+                Text(actionLabel, color = Coral)
+            }
+        }
+    }
+}
+
+@Composable
+fun InlineErrorBar(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Danger.copy(alpha = 0.12f))
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onRetry) {
+            Text("重试", color = Coral)
+        }
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction) {
+                Text(actionLabel, color = Coral)
+            }
+        }
     }
 }
 
@@ -233,6 +278,8 @@ fun ErrorPanel(
     message: String,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -247,8 +294,18 @@ fun ErrorPanel(
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         Spacer(Modifier.height(10.dp))
-        TextButton(onClick = onRetry) {
-            Text("重试", color = Coral)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onRetry) {
+                Text("重试", color = Coral)
+            }
+            if (actionLabel != null && onAction != null) {
+                TextButton(onClick = onAction) {
+                    Text(actionLabel, color = Coral)
+                }
+            }
         }
     }
 }

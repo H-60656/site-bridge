@@ -13,6 +13,7 @@ import com.asmr.player.data.local.storedLocation
 import com.asmr.player.data.local.WorkCache
 import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.data.script.ScriptTextDecoder
+import com.asmr.player.domain.AudioOrdering
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.util.AppLog
@@ -388,7 +389,7 @@ object LocalImporter {
         folders = track.folders,
         nsfw = nsfw,
         scripts = track.scripts.map { ScriptRef(it, track.title, track.folders) },
-    )
+    ).let { it.copy(versionGroup = AudioOrdering.tag(it)) }
 
     private fun cacheCover(context: Context, workId: Long, entry: Entry) {
         runCatching {

@@ -19,6 +19,11 @@ import com.asmr.player.ui.screens.player.Cue
 import com.asmr.player.ui.screens.player.ScriptParser
 import com.asmr.player.ui.screens.player.SubtitleTimeline
 import com.asmr.player.util.AppLog
+import com.asmr.player.data.prefs.AudioPreset
+import com.asmr.player.data.prefs.translationConfig
+import com.asmr.player.data.translate.SubtitleTranslationCache
+import com.asmr.player.data.translate.TranslationConfig
+import com.asmr.player.data.prefs.AudioTuning
 import com.asmr.player.data.remote.Upstream
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.forTrack
@@ -41,6 +46,8 @@ class PlaybackService : MediaSessionService() {
     private var restoring = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var historyJob: Job? = null
+    private var backgroundTranslationJob: Job? = null
+    private val audioEffects = PlaybackAudioEffects()
     private fun hideLyrics() {
         lyricsOverlay.hide()
     }
@@ -58,12 +65,19 @@ class PlaybackService : MediaSessionService() {
             onPrevious = { lyricsScope.launch { PlayerConnection.previous() } },
             onToggle = { lyricsScope.launch { PlayerConnection.togglePlay() } },
             onNext = { lyricsScope.launch { PlayerConnection.next() } },
-            onClose = { hideLyrics() },
+            onClose = {
+                lyricsScope.launch { AsmrApp.instance.settings.setSystemLyrics(false) }
+            },
         )
     }
     private val lyricsScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val playerListener = object : Player.Listener {
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            audioEffects.attach(audioSessionId)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) applyAutoFavorite(1)
             if (!isPlaying) {
@@ -120,12 +134,19 @@ class PlaybackService : MediaSessionService() {
             .setSeekForwardIncrementMs(30_000)
             .build()
         player.addListener(playerListener)
+        audioEffects.attach(player.audioSessionId)
+        scope.launch {
+            AsmrApp.instance.settings.settings.collect { value ->
+                audioEffects.apply(AudioTuning(value.audioGainDb, AudioPreset.fromId(value.audioPreset)))
+            }
+        }
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openAppIntent())
             .build()
         SleepTimer.bind(player)
         startHistoryTicker()
         restoreSession()
+        startBackgroundTranslation()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -138,16 +159,31 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun startBackgroundTranslation() {
+        if (backgroundTranslationJob?.isActive == true) return
+        backgroundTranslationJob = scope.launch {
+            while (isActive) {
+                val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
+                QueueSubtitlePrefetcher.prefetch(items, firstIndex = player.currentMediaItemIndex)
+                delay(60_000L)
+            }
+        }
+    }
+
     private fun startLyrics() {
         lyricsScope.launch {
             var enabled = false
             var timingOffsetMs = 0
+            var autoTranslate = false
+            var translateConfig: TranslationConfig? = null
             launch {
                 AsmrApp.instance.settings.settings.collect { value ->
                     // 用户重新打开开关时才解除"手动关闭"，而不是任何设置变动都解除。
                     if (value.systemLyrics && !enabled) lyricsOverlay.resetDismiss()
                     enabled = value.systemLyrics
                     timingOffsetMs = value.subtitleTimingOffset
+                    autoTranslate = value.autoTranslateJapanese
+                    translateConfig = value.translationConfig()
                     lyricsOverlay.applyStyle(
                         value.subtitleSize,
                         value.subtitleAlpha,
@@ -162,6 +198,9 @@ class PlaybackService : MediaSessionService() {
             }
             var cachedUrl = ""
             var cachedText = ""
+            var cachedRawText = ""
+            var cachedAutoTranslate = false
+            var cachedTranslateConfig: TranslationConfig? = null
             var cues = emptyList<Cue>()
             combine(PlayerConnection.state, SubtitlePlaybackCache.state) { state, cache -> state to cache }
                 .collect { (state, cache) ->
@@ -169,14 +208,29 @@ class PlaybackService : MediaSessionService() {
                         lyricsOverlay.hide()
                         return@collect
                     }
-                    val url = state.scripts.forTrack(state.album, state.sourceTrackTitle)
-                        .minByOrNull { it.language.rank }?.url
+                    val candidates = state.scripts.forTrack(state.album, state.sourceTrackTitle)
+                    val urls = candidates.mapTo(HashSet()) { it.url }
+                    val cached = cache?.takeIf {
+                        it.mediaId != null && it.mediaId == state.mediaId && it.url in urls
+                    }
+                    val url = cached?.url ?: candidates.minByOrNull { it.language.rank }?.url
                         ?: run {
                             lyricsOverlay.hide()
                             return@collect
                         }
-                    val cached = cache?.takeIf { it.url == url }
-                    val text = cached?.text ?: AsmrApp.instance.asmr.scriptText(url).getOrNull().orEmpty()
+                    val rawText = cached?.text ?: AsmrApp.instance.asmr.scriptText(url).getOrNull().orEmpty()
+                    val needsResolve = url != cachedUrl || rawText != cachedRawText ||
+                        autoTranslate != cachedAutoTranslate || translateConfig != cachedTranslateConfig
+                    val text = if (!needsResolve) {
+                        cachedText
+                    } else if (cached?.translated == true) {
+                        rawText
+                    } else {
+                        translatedOverlayText(rawText, autoTranslate, translateConfig) ?: rawText
+                    }
+                    cachedRawText = rawText
+                    cachedAutoTranslate = autoTranslate
+                    cachedTranslateConfig = translateConfig
                     if (url != cachedUrl || text != cachedText) {
                         cachedUrl = url
                         cachedText = text
@@ -189,14 +243,26 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun translatedOverlayText(
+        raw: String,
+        enabled: Boolean,
+        config: TranslationConfig?,
+    ): String? {
+        if (!enabled || config == null || !config.ready || raw.isBlank()) return null
+        val source = SubtitleTranslationCache.sourceLang(ScriptParser.detect(raw)) ?: return null
+        return SubtitleTranslationCache.get(SubtitleTranslationCache.key(raw, source, config))
+    }
+
     override fun onDestroy() {
         historyJob?.cancel()
         persistHistory()
+        AsmrApp.instance.listeningStats.persist()
         SleepTimer.unbind(player)
         scope.cancel()
         lyricsScope.cancel()
         hideLyrics()
         player.removeListener(playerListener)
+        audioEffects.release()
         session?.release()
         player.release()
         session = null
@@ -219,6 +285,7 @@ class PlaybackService : MediaSessionService() {
             while (isActive) {
                 delay(4_000L)
                 if (player.isPlaying) {
+                    AsmrApp.instance.listeningStats.add(4_000L)
                     persistHistory()
                     saveSession()
                 }
@@ -308,6 +375,7 @@ class PlaybackService : MediaSessionService() {
             player.setMediaItems(items, index, if (target != null) saved.positionMs.coerceAtLeast(0L) else 0L)
             player.playWhenReady = false
             player.prepare()
+            QueueSubtitlePrefetcher.prefetch(items, index)
             scope.launch {
                 delay(2_000L)
                 restoring = false

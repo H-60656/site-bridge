@@ -13,9 +13,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.asmr.player.data.local.DownloadState
 import com.asmr.player.download.DownloadRuntime
 import com.asmr.player.download.LocalImporter
 import com.asmr.player.player.PlayerConnection
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.asmr.player.ui.nav.AppRoot
 import com.asmr.player.ui.theme.AsmrTheme
@@ -37,6 +39,12 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val app = application as AsmrApp
                 app.settings.setDownloadTree(uri.toString())
+                app.library.downloads.first()
+                    .filter { it.state == DownloadState.FAILED && it.errorMessage.contains("目录权限失效") }
+                    .forEach { entity ->
+                        DownloadRuntime.clearState(entity.trackHash)
+                        app.library.setDownloadState(entity.trackHash, DownloadState.QUEUED)
+                    }
                 LocalImporter.scan(app, app.library)
                 DownloadRuntime.startService(applicationContext)
             }

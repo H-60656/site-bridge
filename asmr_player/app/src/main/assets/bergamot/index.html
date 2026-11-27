@@ -7,6 +7,7 @@
 <body>
 <script type="module">
   import { BatchTranslator } from "./translator.js";
+  import { translateTexts } from "./batch.js";
 
   const translator = new BatchTranslator({
     registryUrl: "https://appassets.local/bergamot/registry.json",
@@ -20,16 +21,7 @@
   window.translateBatch = async function (payload, from, id) {
     try {
       const texts = JSON.parse(payload);
-      const responses = await Promise.all(texts.map((text) =>
-        translator.translate({
-          from,
-          to: "zh",
-          text,
-          html: false,
-          qualityScores: false,
-        }),
-      ));
-      const output = responses.map((response) => response.target.text);
+      const output = await translateTexts(translator, texts, from, "zh");
       Android.onResult(String(id), JSON.stringify(output));
     } catch (error) {
       Android.onError(String(id), String(error && error.message ? error.message : error));

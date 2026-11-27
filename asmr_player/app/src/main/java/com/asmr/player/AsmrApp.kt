@@ -1,13 +1,12 @@
 package com.asmr.player
 
 import android.app.Application
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.asmr.player.util.AppLog
+import com.asmr.player.util.NetworkPolicy
 import com.asmr.player.BuildConfig
 import com.asmr.player.data.prefs.SettingsStore
 import com.asmr.player.data.remote.EchNative
@@ -19,13 +18,17 @@ import com.asmr.player.data.repo.AsmrRepository
 import com.asmr.player.data.translate.BergamotEngine
 import com.asmr.player.data.translate.MetadataTranslator
 import com.asmr.player.data.translate.OnlineTranslator
+import com.asmr.player.data.translate.SubtitleTranslationCache
 import com.asmr.player.data.translate.TranslationProvider
+import com.asmr.player.data.local.BookmarkStore
 import com.asmr.player.data.local.CacheJanitor
 import com.asmr.player.data.local.FileSweeper
+import com.asmr.player.data.local.ListeningStatsStore
 import com.asmr.player.data.repo.LibraryRepository
 import com.asmr.player.download.DownloadManager
 import com.asmr.player.download.LocalImporter
 import com.asmr.player.download.OfflineCacheSync
+import com.asmr.player.player.TranslationBackgroundMonitor
 import com.asmr.player.ui.screens.player.ChineseScript
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +47,10 @@ class AsmrApp : Application(), ImageLoaderFactory {
         private set
     lateinit var downloads: DownloadManager
         private set
+    lateinit var bookmarks: BookmarkStore
+        private set
+    lateinit var listeningStats: ListeningStatsStore
+        private set
 
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -53,10 +60,13 @@ class AsmrApp : Application(), ImageLoaderFactory {
         AppLog.installCrashHandler()
         AppLog.section("启动 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         settings = SettingsStore(this)
+        SubtitleTranslationCache.attach(this)
         BergamotEngine.init(this)
         asmr = AsmrRepository(SourceRouter(settings), settings)
         library = LibraryRepository(this)
         downloads = DownloadManager(this, library)
+        bookmarks = BookmarkStore(this)
+        listeningStats = ListeningStatsStore(this)
         EchTunnel.start()
         appScope.launch { ChineseScript.preload() }
         // 两个清理任务互不依赖：串行会让启动时白等一次全量文件校验。
@@ -76,11 +86,12 @@ class AsmrApp : Application(), ImageLoaderFactory {
         appScope.launch { CacheJanitor.cleanup(this@AsmrApp, library) }
         appScope.launch { runCatching { OnlineTranslator.pruneCache() } }
         MetadataTranslator.start(this)
+        TranslationBackgroundMonitor.start(this)
         appScope.launch {
             val current = settings.settings.first()
             if (current.translationProvider == TranslationProvider.FIREFOX.id &&
                 current.autoTranslateJapanese &&
-                isOnWifi()
+                NetworkPolicy.isWifiOrEthernet(this@AsmrApp)
             ) {
                 runCatching { BergamotEngine.preload() }
                     .onFailure { AppLog.w("BERGAMOT", "启动预下载本地翻译模型失败", it) }
@@ -130,13 +141,6 @@ class AsmrApp : Application(), ImageLoaderFactory {
                 .build()
         }
         .build()
-
-    private fun isOnWifi(): Boolean {
-        val manager = getSystemService(ConnectivityManager::class.java) ?: return false
-        val network = manager.activeNetwork ?: return false
-        val capabilities = manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-    }
 
     companion object {
         lateinit var instance: AsmrApp

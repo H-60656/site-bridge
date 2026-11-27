@@ -46,11 +46,13 @@ data class AppSettings(
     val baseUrl: String = "",
     val sourceId: String = SourceId.ASMR_ONE.id,
     val blurNsfw: Boolean = false,
-    val recentSearches: List<String> = emptyList(),
+    val searchHistory: Map<String, List<String>> = emptyMap(),
     val lastSpeed: Float = 1f,
     val lastRepeatMode: Int = 0,
     val sleepFade: Boolean = true,
     val audioQualityFirst: Boolean = true,
+    val audioGainDb: Int = 0,
+    val audioPreset: String = AudioPreset.OFF.id,
     val floatingLyrics: Boolean = true,
     val downloadTree: String = "",
     val systemLyrics: Boolean = false,
@@ -85,10 +87,13 @@ class SettingsStore(private val context: Context) {
         val SOURCE_ID = stringPreferencesKey("source_id")
         val BLUR_NSFW = booleanPreferencesKey("blur_nsfw")
         val SEARCHES = stringPreferencesKey("recent_searches")
+        fun searches(source: SourceId) = stringPreferencesKey("recent_searches_${source.id}")
         val SPEED = floatPreferencesKey("last_speed")
         val REPEAT = intPreferencesKey("last_repeat")
         val SLEEP_FADE = booleanPreferencesKey("sleep_fade")
         val AUDIO_QUALITY = booleanPreferencesKey("audio_quality_first")
+        val AUDIO_GAIN_DB = intPreferencesKey("audio_gain_db")
+        val AUDIO_PRESET = stringPreferencesKey("audio_preset")
         val FLOATING_LYRICS = booleanPreferencesKey("floating_lyrics")
         val DOWNLOAD_TREE = stringPreferencesKey("download_tree")
         val SYSTEM_LYRICS = booleanPreferencesKey("system_lyrics")
@@ -121,11 +126,20 @@ class SettingsStore(private val context: Context) {
             put("baseUrl", current.baseUrl)
             put("sourceId", current.sourceId)
             put("blurNsfw", current.blurNsfw)
-            put("recentSearches", JSONArray().apply { current.recentSearches.forEach { put(it) } })
+            put("recentSearches", JSONArray().apply {
+                current.searchHistory[SourceId.ASMR_ONE.id].orEmpty().forEach { put(it) }
+            })
+            put("searchHistory", JSONObject().apply {
+                current.searchHistory.forEach { (source, values) ->
+                    put(source, JSONArray().apply { values.forEach { put(it) } })
+                }
+            })
             put("lastSpeed", current.lastSpeed.toDouble())
             put("lastRepeatMode", current.lastRepeatMode)
             put("sleepFade", current.sleepFade)
             put("audioQualityFirst", current.audioQualityFirst)
+            put("audioGainDb", current.audioGainDb)
+            put("audioPreset", current.audioPreset)
             put("floatingLyrics", current.floatingLyrics)
             put("downloadTree", current.downloadTree)
             put("systemLyrics", current.systemLyrics)
@@ -172,20 +186,36 @@ class SettingsStore(private val context: Context) {
                 }
                 prefs[Keys.SEARCHES] = list.joinToString("\u0001")
             }
+            if (json.has("searchHistory")) {
+                val history = json.optJSONObject("searchHistory")
+                SourceId.entries.forEach { source ->
+                    val items = history?.optJSONArray(source.id) ?: return@forEach
+                    val list = mutableListOf<String>()
+                    for (index in 0 until items.length()) {
+                        items.optString(index).trim().takeIf { it.isNotEmpty() }?.let(list::add)
+                    }
+                    prefs[Keys.searches(source)] = list.take(10).joinToString("\u0001")
+                }
+            }
+            if (prefs[Keys.searches(SourceId.ASMR_ONE)] == null) {
+                prefs[Keys.SEARCHES]?.let { prefs[Keys.searches(SourceId.ASMR_ONE)] = it }
+            }
             // 数值字段统一经 optFloatIn/optIntIn：拒绝 NaN / "x" 等脏值，并钳到 UI 允许的合法范围。
             json.optFloatIn("lastSpeed", 0.5f, 2f)?.let { prefs[Keys.SPEED] = it }
             json.optIntIn("lastRepeatMode", 0, 2)?.let { prefs[Keys.REPEAT] = it }
             if (json.has("sleepFade")) prefs[Keys.SLEEP_FADE] = json.optBoolean("sleepFade")
             if (json.has("audioQualityFirst")) prefs[Keys.AUDIO_QUALITY] = json.optBoolean("audioQualityFirst")
+            json.optIntIn("audioGainDb", 0, AudioTuning.MAX_GAIN_DB)?.let { prefs[Keys.AUDIO_GAIN_DB] = it }
+            if (json.has("audioPreset")) prefs[Keys.AUDIO_PRESET] = AudioPreset.fromId(json.optString("audioPreset")).id
             if (json.has("floatingLyrics")) prefs[Keys.FLOATING_LYRICS] = json.optBoolean("floatingLyrics")
             if (json.has("downloadTree")) prefs[Keys.DOWNLOAD_TREE] = json.optString("downloadTree")
             if (json.has("systemLyrics")) prefs[Keys.SYSTEM_LYRICS] = json.optBoolean("systemLyrics")
-            json.optFloatIn("subtitleSize", 11f, 30f)?.let { prefs[Keys.SUBTITLE_SIZE] = it }
-            json.optFloatIn("subtitleAlpha", 0.3f, 1f)?.let { prefs[Keys.SUBTITLE_ALPHA] = it }
-            json.optIntIn("subtitleOffset", 0, 400)?.let { prefs[Keys.SUBTITLE_OFFSET] = it }
+            json.optFloatIn("subtitleSize", 12f, 28f)?.let { prefs[Keys.SUBTITLE_SIZE] = it }
+            json.optFloatIn("subtitleAlpha", 0.2f, 1f)?.let { prefs[Keys.SUBTITLE_ALPHA] = it }
+            json.optIntIn("subtitleOffset", 60, 400)?.let { prefs[Keys.SUBTITLE_OFFSET] = it }
             json.optIntIn("subtitleTimingOffset", -5_000, 5_000)?.let { prefs[Keys.SUBTITLE_TIMING_OFFSET] = it }
             json.optIntIn("subtitleX", -200, 200)?.let { prefs[Keys.SUBTITLE_X] = it }
-            json.optIntIn("downloadConcurrency", 1, 5)?.let { prefs[Keys.DOWNLOAD_CONCURRENCY] = it }
+            json.optIntIn("downloadConcurrency", 1, 3)?.let { prefs[Keys.DOWNLOAD_CONCURRENCY] = it }
             if (json.has("overlayLocked")) prefs[Keys.OVERLAY_LOCKED] = json.optBoolean("overlayLocked")
             if (json.has("overlayClickThrough")) prefs[Keys.OVERLAY_CLICK_THROUGH] = json.optBoolean("overlayClickThrough")
             if (json.has("wifiOnlyDownload")) prefs[Keys.WIFI_ONLY] = json.optBoolean("wifiOnlyDownload")
@@ -213,33 +243,42 @@ class SettingsStore(private val context: Context) {
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val legacySearches = prefs[Keys.SEARCHES]
+            ?.split(SEPARATOR)
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
         AppSettings(
             baseUrl = prefs[Keys.BASE_URL].orEmpty(),
             sourceId = prefs[Keys.SOURCE_ID]?.let { SourceId.fromId(it).id } ?: SourceId.ASMR_ONE.id,
             blurNsfw = prefs[Keys.BLUR_NSFW] ?: false,
-            recentSearches = prefs[Keys.SEARCHES]
-                ?.split(SEPARATOR)
-                ?.filter { it.isNotBlank() }
-                .orEmpty(),
+            searchHistory = SourceId.entries.associate { source ->
+                val values = prefs[Keys.searches(source)]
+                    ?.split(SEPARATOR)
+                    ?.filter { it.isNotBlank() }
+                    .orEmpty()
+                source.id to if (source == SourceId.ASMR_ONE && values.isEmpty()) legacySearches else values
+            },
             lastSpeed = prefs[Keys.SPEED] ?: 1f,
             lastRepeatMode = prefs[Keys.REPEAT] ?: 0,
             sleepFade = prefs[Keys.SLEEP_FADE] ?: true,
             audioQualityFirst = prefs[Keys.AUDIO_QUALITY] ?: true,
+            audioGainDb = prefs[Keys.AUDIO_GAIN_DB] ?: 0,
+            audioPreset = AudioPreset.fromId(prefs[Keys.AUDIO_PRESET].orEmpty()).id,
             floatingLyrics = prefs[Keys.FLOATING_LYRICS] ?: true,
             downloadTree = prefs[Keys.DOWNLOAD_TREE].orEmpty(),
             systemLyrics = prefs[Keys.SYSTEM_LYRICS] ?: false,
-            subtitleSize = prefs[Keys.SUBTITLE_SIZE] ?: 16f,
-            subtitleAlpha = prefs[Keys.SUBTITLE_ALPHA] ?: 0.85f,
-            subtitleOffset = prefs[Keys.SUBTITLE_OFFSET] ?: 160,
-            subtitleTimingOffset = prefs[Keys.SUBTITLE_TIMING_OFFSET] ?: 0,
-            subtitleX = prefs[Keys.SUBTITLE_X] ?: 0,
-            downloadConcurrency = prefs[Keys.DOWNLOAD_CONCURRENCY] ?: 2,
+            subtitleSize = (prefs[Keys.SUBTITLE_SIZE] ?: 16f).coerceIn(12f, 28f),
+            subtitleAlpha = (prefs[Keys.SUBTITLE_ALPHA] ?: 0.85f).coerceIn(0.2f, 1f),
+            subtitleOffset = (prefs[Keys.SUBTITLE_OFFSET] ?: 160).coerceIn(60, 400),
+            subtitleTimingOffset = (prefs[Keys.SUBTITLE_TIMING_OFFSET] ?: 0).coerceIn(-5_000, 5_000),
+            subtitleX = (prefs[Keys.SUBTITLE_X] ?: 0).coerceIn(-200, 200),
+            downloadConcurrency = (prefs[Keys.DOWNLOAD_CONCURRENCY] ?: 2).coerceIn(1, 3),
             overlayLocked = prefs[Keys.OVERLAY_LOCKED] ?: false,
             overlayClickThrough = prefs[Keys.OVERLAY_CLICK_THROUGH] ?: false,
             wifiOnlyDownload = prefs[Keys.WIFI_ONLY] ?: false,
             autoFavoriteStatus = prefs[Keys.AUTO_FAVORITE] ?: false,
             autoTranslateJapanese = prefs[Keys.AUTO_TRANSLATE_JAPANESE] ?: true,
-            translationProvider = prefs[Keys.TRANSLATION_PROVIDER] ?: TranslationProvider.FIREFOX.id,
+            translationProvider = TranslationProvider.fromId(prefs[Keys.TRANSLATION_PROVIDER]).id,
             translationApiKey = SecretStore.decrypt(prefs[Keys.TRANSLATION_API_KEY].orEmpty()),
             translationAppId = prefs[Keys.TRANSLATION_APP_ID].orEmpty(),
             translationBaseUrl = prefs[Keys.TRANSLATION_BASE_URL] ?: TranslationConfig.DEFAULT_BASE_URL,
@@ -282,16 +321,24 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[Keys.AUDIO_QUALITY] = value }
     }
 
+    suspend fun setAudioGainDb(value: Int) {
+        context.dataStore.edit { it[Keys.AUDIO_GAIN_DB] = value.coerceIn(0, AudioTuning.MAX_GAIN_DB) }
+    }
+
+    suspend fun setAudioPreset(value: String) {
+        context.dataStore.edit { it[Keys.AUDIO_PRESET] = AudioPreset.fromId(value).id }
+    }
+
     suspend fun setFloatingLyrics(value: Boolean) {
         context.dataStore.edit { it[Keys.FLOATING_LYRICS] = value }
     }
 
     suspend fun setSubtitleSize(value: Float) {
-        context.dataStore.edit { it[Keys.SUBTITLE_SIZE] = value }
+        context.dataStore.edit { it[Keys.SUBTITLE_SIZE] = value.coerceIn(12f, 28f) }
     }
 
     suspend fun setSubtitleAlpha(value: Float) {
-        context.dataStore.edit { it[Keys.SUBTITLE_ALPHA] = value }
+        context.dataStore.edit { it[Keys.SUBTITLE_ALPHA] = value.coerceIn(0.2f, 1f) }
     }
 
     suspend fun setOverlayLocked(value: Boolean) {
@@ -303,15 +350,15 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setDownloadConcurrency(value: Int) {
-        context.dataStore.edit { it[Keys.DOWNLOAD_CONCURRENCY] = value }
+        context.dataStore.edit { it[Keys.DOWNLOAD_CONCURRENCY] = value.coerceIn(1, 3) }
     }
 
     suspend fun setSubtitleX(value: Int) {
-        context.dataStore.edit { it[Keys.SUBTITLE_X] = value }
+        context.dataStore.edit { it[Keys.SUBTITLE_X] = value.coerceIn(-200, 200) }
     }
 
     suspend fun setSubtitleOffset(value: Int) {
-        context.dataStore.edit { it[Keys.SUBTITLE_OFFSET] = value }
+        context.dataStore.edit { it[Keys.SUBTITLE_OFFSET] = value.coerceIn(60, 400) }
     }
 
     suspend fun setSubtitleTimingOffset(value: Int) {
@@ -384,22 +431,34 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[Keys.REPEAT] = value }
     }
 
-    suspend fun pushSearch(query: String) {
+    suspend fun pushSearch(source: SourceId, query: String) {
         val clean = query.trim()
         if (clean.isEmpty()) return
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.SEARCHES]
+            val key = Keys.searches(source)
+            val current = prefs[key]
                 ?.split(SEPARATOR)
                 ?.filter { it.isNotBlank() }
                 .orEmpty()
+                .ifEmpty {
+                    if (source == SourceId.ASMR_ONE) {
+                        prefs[Keys.SEARCHES]?.split(SEPARATOR)?.filter { it.isNotBlank() }.orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                }
             val next = (listOf(clean) + current.filterNot { it.equals(clean, ignoreCase = true) })
                 .take(MAX_SEARCH_HISTORY)
-            prefs[Keys.SEARCHES] = next.joinToString(SEPARATOR)
+            prefs[key] = next.joinToString(SEPARATOR)
+            if (source == SourceId.ASMR_ONE) prefs.remove(Keys.SEARCHES)
         }
     }
 
-    suspend fun clearSearches() {
-        context.dataStore.edit { it.remove(Keys.SEARCHES) }
+    suspend fun clearSearches(source: SourceId) {
+        context.dataStore.edit {
+            it.remove(Keys.searches(source))
+            if (source == SourceId.ASMR_ONE) it.remove(Keys.SEARCHES)
+        }
     }
 
     companion object {

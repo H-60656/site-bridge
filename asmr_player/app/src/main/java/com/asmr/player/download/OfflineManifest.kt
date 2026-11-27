@@ -1,6 +1,7 @@
 package com.asmr.player.download
 
 import android.content.Context
+import com.asmr.player.domain.AudioOrdering
 import com.asmr.player.domain.AudioTrack
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.domain.WorkDetail
@@ -78,7 +79,7 @@ data class WorkManifest(
             folders = track.folders,
             nsfw = nsfw,
             scripts = track.scripts.map { url -> ScriptRef(url, track.title, track.folders) },
-        )
+        ).let { it.copy(versionGroup = AudioOrdering.tag(it)) }
     }
 
     companion object {
@@ -154,7 +155,7 @@ object OfflineManifest {
         syncedAt = 0L,
         tracks = tracks.map(::entry),
         upstreamSignature = "",
-        upstreamTotal = tracks.size,
+        upstreamTotal = 0,
     )
 
     fun ofTracks(
@@ -178,7 +179,7 @@ object OfflineManifest {
             syncedAt = 0L,
             tracks = tracks.map(::entry),
             upstreamSignature = "",
-            upstreamTotal = tracks.size,
+            upstreamTotal = 0,
         )
     }
 
@@ -214,7 +215,7 @@ object OfflineManifest {
         folders = track.folders,
         nsfw = nsfw,
         scripts = track.scripts.map { url -> ScriptRef(url, track.title, track.folders) },
-    )
+    ).let { it.copy(versionGroup = AudioOrdering.tag(it)) }
 
     fun metaJson(manifest: WorkManifest): JSONObject = JSONObject().apply {
         put("workId", manifest.workId)

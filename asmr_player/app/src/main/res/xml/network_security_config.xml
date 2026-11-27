@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!--
-      明文流量策略（默认全禁，只放开本机回环）：
-      - ECH 隧道是 http://127.0.0.1:<port> 的本机回环，必须放行。
-      - 设置页的「备用接口地址」只接受 https:// 或本机回环；填局域网 http://192.168.x.x:8765
-        会被这里拦下（Android 直接抛 CleartextNotPermitted）。这是刻意的：备用接口走的是
-        明文用户口令/令牌面，不再往上放宽。真要本机自建服务，用 https 或走 127.0.0.1 反代。
-    -->
+    <!-- 明文只留本机回环。
+         ECH 隧道是 http://127.0.0.1:<随机端口>/fetch?u=…（见 EchTunnel.kt），必须放行；
+         上游域名（api.asmr.one / asmrhentai / asmrmoon / cloudflare-ech）全部走 TLS，
+         备用接口只接受 https://，所以不在这里留任何局域网或上游域名白名单。
+         要放宽时改这里之前先想清楚：备用接口带的是用户口令与令牌，明文面不该往上加。 -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />

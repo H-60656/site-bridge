@@ -10,6 +10,7 @@ import com.nightread.pixiv.novel.NovelText
 import org.json.JSONObject
 
 private const val COVER_TTL_MS = 10 * 60 * 1000L
+private const val READY_TTL_MS = 5_000L
 private const val COVER_JPEG = "cover.jpg"
 private const val COVER_PNG = "cover.png"
 private val COVER_VARIANTS = listOf(COVER_JPEG, COVER_PNG, "cover.gif", "cover.webp")
@@ -39,6 +40,13 @@ class SafArchive(
 
     @Volatile
     private var bookIndex: BookIndex? = null
+
+    @Volatile
+    private var readyTree: String = ""
+    @Volatile
+    private var readyAt: Long = 0L
+    @Volatile
+    private var readyValue: Boolean = false
 
     fun enabled(): Boolean = settings.downloadDirUri.isNotBlank()
 
@@ -73,16 +81,6 @@ class SafArchive(
             .also { ok -> if (ok) invalidateCoverCache() }
     }
 
-    fun mirrorAll(entries: List<DownloadEntry>, readText: (Long) -> NovelText?): Int {
-        if (!enabled()) return 0
-        var count = 0
-        entries.forEach { entry ->
-            val text = readText(entry.novelId) ?: return@forEach
-            if (mirror(entry, text)) count++
-        }
-        return count
-    }
-
     fun remove(entry: DownloadEntry) {
         val treeUri = settings.downloadDirUri
         if (treeUri.isBlank()) return
@@ -90,7 +88,7 @@ class SafArchive(
             val tree = Uri.parse(treeUri)
             val resolver = context.contentResolver
             if (!permitted(resolver, tree)) return@runCatching
-            val row = index.all().firstOrNull { it.novelId == entry.novelId }
+            val row = index.find(entry.novelId)
             val target = if (row != null && row.dirDoc.isNotBlank()) {
                 DocumentsContract.buildDocumentUriUsingTree(tree, row.dirDoc)
             } else {
@@ -230,7 +228,13 @@ class SafArchive(
     fun ready(): Boolean {
         val treeUri = settings.downloadDirUri
         if (treeUri.isBlank()) return false
-        return runCatching { permitted(context.contentResolver, Uri.parse(treeUri)) }.getOrDefault(false)
+        val now = System.currentTimeMillis()
+        if (treeUri == readyTree && now - readyAt < READY_TTL_MS) return readyValue
+        val value = runCatching { permitted(context.contentResolver, Uri.parse(treeUri)) }.getOrDefault(false)
+        readyTree = treeUri
+        readyValue = value
+        readyAt = now
+        return value
     }
 
     fun textIds(): Set<Long> = runCatching { ensureIndex()?.texts?.keys?.toSet() ?: emptySet() }.getOrDefault(emptySet())
@@ -291,8 +295,10 @@ class SafArchive(
         return runCatching {
             val tree = Uri.parse(treeUri)
             val resolver = context.contentResolver
-            val bookId = ensureIndex()?.books?.get(novelId) ?: return null
-            val fileId = childMap(resolver, tree, bookId)["text.json"] ?: return null
+            val idx = ensureIndex() ?: return null
+            val fileId = idx.texts[novelId]?.takeIf { it.isNotBlank() }
+                ?: idx.books[novelId]?.let { childMap(resolver, tree, it)["text.json"] }
+                ?: return null
             val file = DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
             val raw = resolver.openInputStream(file)?.use { it.readBytes() } ?: return null
             NovelText.fromJson(JSONObject(String(raw, Charsets.UTF_8)).apply { put("novel_id", novelId) })

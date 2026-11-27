@@ -60,9 +60,13 @@ Pixiv 官方 App API（`app-api.pixiv.net`）调用方式（请求签名、OAuth
 > （只打 arm64-v8a、未在真机跑过等）都在那份 README 里。3.5.41 起多了一条随包的
 > **离线翻译**链路：`app/src/main/assets/bergamot/` 里是 Mozilla Bergamot 的 WASM 引擎
 > （5.2 MB，模型首次启用时按需下载并校验 sha256），配合 `data/translate/` 在线翻译兜底。
+> 3.5.53 起数据源从一个变成三个：**ASMR.one**（ECH 隧道）、**ASMR Hentai**（`newapi.asmrhentai.net`
+> 直连）、**ASMR Moon**（`asmrmoon.com` 的 AList 接口，根域会弹 Cloudflare 人机验证，App 只开
+> 应用内验证页 `MoonVerifyActivity` 把 `cf_clearance` 转给 OkHttp，不绕过验证）；三者作品 ID 各占
+> 一段命名空间，缓存 / 书签 / 下载互不串号（`domain/SourceId.kt`）。
 >
 > 第三个**软件子项目 `nightread/`**：Pixiv 小说的 Android 客户端（Kotlin + Compose + NanoHTTPD），
-> 「夜读 Pixiv」1.0.88。它把 pixiv 那一站验证过的四件事搬进了 App：**DoH 查 A 记录与 type=65 的 ECH
+> 「夜读 Pixiv」1.0.93。它把 pixiv 那一站验证过的四件事搬进了 App：**DoH 查 A 记录与 type=65 的 ECH
 > 配置**、**只协商 TLS 1.3 并用 `SSL_set1_ech_config_list` 下发 ECH**、**ECH 被边缘拒答（错误码 3）
 > 就作废配置重新拉取**、**直连与内置层并发赛跑取先成功者**。它与前两个的区别是连接层**三通道并存**：
 > OkHttp 直连、`native/novelcrypto.c` 经 JNI 驱动 OpenSSL 4.x（IP 池 + DoH + ECH）、以及 App 自己
@@ -491,10 +495,12 @@ site-bridge/
 │   │   └── libs/arm64-v8a/     预编译 libssl.a + libcrypto.a（41 MB，**刻意不入库**，照 README 第四节重编）
 │   └── app/src/main/java/com/asmr/player/
 │       ├── data/remote/  EchTunnel（本地回环隧道 + 节点并行竞速）/ Upstream（CF 节点池）/ SeedProvider（DoH 种子）
-│       ├── data/local/   Room：收藏 / 历史 / 下载          data/repo/  直连 + 备用接口路由
-│       ├── player/       PlaybackService（Media3）/ 队列 / 睡眠定时
+│       │                 + AsmrHentaiSource / AsmrMoonSource / MoonCookieStore（另两个数据源）
+│       ├── data/local/   Room：收藏 / 历史 / 下载 / 书签 / 统计   data/repo/  直连 + 备用接口路由
+│       ├── data/translate/  在线翻译 + BergamotEngine（离线 WASM）；assets/bergamot/ 随包 5.2 MB
+│       ├── player/       PlaybackService（Media3）/ 队列 / 睡眠定时 / A-B 循环 / 音频效果
 │       ├── download/     前台下载服务与存储落盘
-│       └── ui/           Compose 界面：home / search / detail / player / library / settings
+│       └── ui/           Compose 界面：home / search / detail / player / library / settings / moon
 ├── nightread/                          软件子项目：夜读 Pixiv（Pixiv 小说客户端，同样无 run.py、不进分享包）
 │   ├── README.md         功能 / 三通道连接策略 / 内置接口清单 / 构建与已知限制（版本更新记录在这里）
 │   ├── native/novelcrypto.c  JNI + OpenSSL：DoH、TLS1.3、ECH、HTTP/1.1（另有 CMakeLists.txt，默认不接入构建）

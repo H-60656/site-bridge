@@ -28,6 +28,7 @@ import coil.request.ImageRequest
 import com.asmr.player.data.local.WorkCache
 import com.asmr.player.data.remote.ApiUrls
 import com.asmr.player.data.remote.SourceMode
+import com.asmr.player.domain.SourceId
 import com.asmr.player.util.AppLog
 
 private val COVER_ID = Regex("cover/(\\d+)")
@@ -35,9 +36,18 @@ private val coverLogAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 private const val COVER_LOG_GAP_MS = 5L * 60 * 1000
 
 fun resolveCoverWithCache(context: Context, path: String?, baseUrl: String, mode: SourceMode): String {
-    val id = COVER_ID.find(path.orEmpty())?.groupValues?.getOrNull(1)?.toLongOrNull()
-    if (id != null) WorkCache.coverUri(context, id)?.let { return it }
-    return ApiUrls.resolveCover(path.orEmpty(), baseUrl, mode)
+    val raw = path.orEmpty()
+    val id = COVER_ID.find(raw)?.groupValues?.getOrNull(1)?.toLongOrNull()
+    if (id != null) {
+        val moonPath = raw.contains("asmrmoon.com", ignoreCase = true)
+        val candidates = if (moonPath) {
+            listOf(SourceId.moonId(id), id)
+        } else {
+            listOf(id)
+        }
+        candidates.firstNotNullOfOrNull { WorkCache.coverUri(context, it) }?.let { return it }
+    }
+    return ApiUrls.resolveCover(raw, baseUrl, mode)
 }
 
 fun coverSource(coverPath: String?, workId: Long): String = when {

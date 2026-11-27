@@ -341,7 +341,7 @@ fun AdvancedSettingsScreen(nav: NavHostController) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            SwitchRow("删除记录前确认", "关闭后删除下载记录与清空记录立即执行", confirmDelete) { value ->
+            SwitchRow("清空缓存前确认", "关闭后删除与清空缓存立即执行", confirmDelete) { value ->
                 confirmDelete = value
                 Container.settings.confirmDelete = value
             }

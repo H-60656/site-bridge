@@ -32,6 +32,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -90,6 +91,7 @@ fun LibraryScreen(
     val history by viewModel.history.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     var showTasks by remember { mutableStateOf(false) }
+    var projectPendingDelete by remember { mutableStateOf<DownloadProject?>(null) }
     var favoriteFilter by remember { mutableStateOf<Int?>(null) }
     val downloadProjects by viewModel.downloadProjects.collectAsStateWithLifecycle()
     val cacheStatus by viewModel.cacheStatus.collectAsStateWithLifecycle()
@@ -287,7 +289,7 @@ fun LibraryScreen(
                                         onOpenPlayer()
                                     },
                                     onOpen = { if (project.workId > 0L) onOpenWork(project.workId) },
-                                    onDelete = { viewModel.deleteProject(project) },
+                                    onDelete = { projectPendingDelete = project },
                                     onRepair = { viewModel.repairProject(project) },
                                 )
                             }
@@ -307,6 +309,28 @@ fun LibraryScreen(
             onCancel = viewModel::cancelDownload,
             onRetry = viewModel::retryDownload,
             onClearDone = viewModel::clearFinishedTasks,
+        )
+    }
+
+    projectPendingDelete?.let { project ->
+        AlertDialog(
+            onDismissRequest = { projectPendingDelete = null },
+            title = { Text("删除离线内容") },
+            text = {
+                Text(
+                    "将删除「${project.title}」的 ${project.entries.size} 条下载记录及其音频、字幕，无法恢复。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteProject(project)
+                    projectPendingDelete = null
+                }) { Text("删除", color = Coral) }
+            },
+            dismissButton = {
+                TextButton(onClick = { projectPendingDelete = null }) { Text("取消") }
+            },
+            containerColor = Ink,
         )
     }
 }

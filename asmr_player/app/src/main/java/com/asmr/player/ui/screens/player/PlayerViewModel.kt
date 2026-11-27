@@ -3,11 +3,14 @@ package com.asmr.player.ui.screens.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
+import com.asmr.player.data.local.BookmarkStore
+import com.asmr.player.data.local.TrackBookmark
 import com.asmr.player.data.prefs.SettingsStore
 import com.asmr.player.data.prefs.translationConfig
 import com.asmr.player.data.repo.AsmrRepository
 import com.asmr.player.data.translate.OnlineTranslator
-import com.asmr.player.data.translate.TranslationProvider
+import com.asmr.player.data.translate.SubtitleTranslationCache
+import com.asmr.player.data.translate.TranslationText
 import com.asmr.player.domain.ScriptLanguage
 import com.asmr.player.domain.ScriptRef
 import com.asmr.player.domain.forTrack
@@ -25,11 +28,18 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-data class ScriptOption(val url: String, val label: String, val rank: Int = 0)
+data class ScriptOption(
+    val url: String,
+    val label: String,
+    val rank: Int = 0,
+    val selected: Boolean = false,
+)
 
 data class ScriptUiState(
     val text: String = "",
@@ -40,11 +50,13 @@ data class ScriptUiState(
     val translationDone: Int = 0,
     val translationTotal: Int = 0,
     val translationEtaMs: Long = 0L,
+    val translated: Boolean = false,
 )
 
 class PlayerViewModel(
     private val settings: SettingsStore,
     private val repository: AsmrRepository,
+    private val bookmarks: BookmarkStore,
 ) : ViewModel() {
 
     val playerState = PlayerConnection.state
@@ -63,12 +75,12 @@ class PlayerViewModel(
 
     fun adjustSubtitleSize(delta: Float) = viewModelScope.launch {
         val current = settings.settings.first().subtitleSize
-        settings.setSubtitleSize((current + delta).coerceIn(11f, 30f))
+        settings.setSubtitleSize((current + delta).coerceIn(12f, 28f))
     }
 
     fun adjustSubtitleAlpha(delta: Float) = viewModelScope.launch {
         val current = settings.settings.first().subtitleAlpha
-        settings.setSubtitleAlpha((current + delta).coerceIn(0.3f, 1f))
+        settings.setSubtitleAlpha((current + delta).coerceIn(0.2f, 1f))
     }
 
     private val _languageRecommendation = MutableStateFlow<LanguageRecommendation?>(null)
@@ -83,17 +95,29 @@ class PlayerViewModel(
     private var selectedUrl: String? = null
     // selectScript 与 init 的 render 可能并发；每次 render 领一个 token，过期结果不再写 StateFlow。
     private var renderGeneration = 0
+    private var renderJob: Job? = null
     private val textCache = mutableMapOf<String, Pair<String, String>>()
-    private val translatedCache = mutableMapOf<String, String>()
 
     private val _options = MutableStateFlow<List<ScriptOption>>(emptyList())
     val options: StateFlow<List<ScriptOption>> = _options.asStateFlow()
 
+    private val _bookmarks = MutableStateFlow<List<TrackBookmark>>(emptyList())
+    val bookmarkState: StateFlow<List<TrackBookmark>> = _bookmarks.asStateFlow()
+
     init {
         viewModelScope.launch {
             playerState.map { Triple(it.album, it.scripts, it.sourceTrackTitle) }.distinctUntilChanged().collectLatest { values ->
-                render(values.first, values.second, values.third)
+                requestRender(values.first, values.second, values.third)
             }
+        }
+        viewModelScope.launch {
+            combine(
+                playerState.map { it.mediaId }.distinctUntilChanged(),
+                bookmarks.changes,
+            ) { mediaId, _ -> mediaId }
+                .collect { mediaId ->
+                    _bookmarks.value = mediaId?.let { bookmarks.list(it) }.orEmpty()
+                }
         }
         viewModelScope.launch {
             playerState
@@ -112,19 +136,27 @@ class PlayerViewModel(
 
     fun selectScript(url: String) {
         selectedUrl = url
-        viewModelScope.launch { render(currentAlbum, currentScripts, currentTrackTitle) }
+        requestRender(currentAlbum, currentScripts, currentTrackTitle)
     }
 
     fun retryScript() {
         if (currentScripts.isEmpty()) return
-        viewModelScope.launch { render(currentAlbum, currentScripts, currentTrackTitle) }
+        requestRender(currentAlbum, currentScripts, currentTrackTitle)
+    }
+
+    private fun requestRender(album: String, scripts: List<ScriptRef>, trackTitle: String) {
+        renderJob?.cancel()
+        renderJob = viewModelScope.launch { render(album, scripts, trackTitle) }
     }
 
     private suspend fun render(album: String, scripts: List<ScriptRef>, trackTitle: String) {
         val token = ++renderGeneration
+        val mediaId = playerState.value.mediaId
         currentAlbum = album
         currentScripts = scripts
         currentTrackTitle = trackTitle
+        SubtitlePlaybackCache.clear()
+        _options.value = emptyList()
         if (scripts.isEmpty()) {
             if (token != renderGeneration) return
             _script.value = ScriptUiState()
@@ -152,6 +184,7 @@ class PlayerViewModel(
                 AppLog.w("SCRIPT", "字幕与当前音轨版本不匹配 album=$album 候选=${allCandidates.joinToString(",") { it.folders.joinToString("/") }}")
             }
             _script.value = ScriptUiState(error = if (allCandidates.isEmpty()) "字幕加载失败" else "没有匹配当前音轨的字幕")
+            SubtitlePlaybackCache.clear()
             return
         }
         val preferred = selectedUrl?.takeIf { url -> candidates.any { it.url == url } }
@@ -190,39 +223,50 @@ class PlayerViewModel(
         val chosenOption = chosen
         if (chosenOption == null || text.isBlank()) {
             _script.value = ScriptUiState(error = "字幕加载失败")
+            SubtitlePlaybackCache.clear()
             return
         }
         selectedUrl = chosenOption.url
-        refsByUrl[chosenOption.url]?.let { ref ->
-            val chosenLabel = optionLabel(ref, label)
-            _options.value = candidates.map { if (it.url == ref.url) it.copy(label = chosenLabel) else it }
+        _options.value = candidates.map { option ->
+            if (option.url == chosenOption.url) {
+                val ref = refsByUrl[option.url]
+                option.copy(
+                    label = ref?.let { optionLabel(it, label) } ?: option.label,
+                    selected = true,
+                )
+            } else {
+                option.copy(selected = false)
+            }
         }
         _script.value = ScriptUiState(text = text, language = label)
-        SubtitlePlaybackCache.publish(chosenOption.url, text, label, false)
+        publishSubtitle(mediaId, chosenOption.url, text, label, false)
         val language = ScriptParser.detect(text)
         val current = settings.settings.first()
-        if (!current.autoTranslateJapanese) return
-        val sourceLang = when {
-            language == ScriptLanguage.JA -> "ja"
-            language == ScriptLanguage.EN && current.translationProvider == TranslationProvider.FIREFOX.id -> "en"
-            else -> return
-        }
+        val sourceLang = SubtitleTranslationCache.autoSourceLang(language, current.autoTranslateJapanese) ?: return
         val config = current.translationConfig()
-        val cacheKey = "${text.hashCode()}|${text.length}|${sourceLang}|${config.provider.id}|${config.baseUrl}|${config.model}|${config.proxyUrl}|" +
-            "${config.apiKey.hashCode()}|${config.appId.hashCode()}"
-        translatedCache[cacheKey]?.let { translatedText ->
+        val cacheKey = SubtitleTranslationCache.key(text, sourceLang, config)
+        val originalCues = ScriptParser.parse(text)
+        SubtitleTranslationCache.get(cacheKey)?.let { translatedText ->
+            if (!TranslatedScriptValidator.isUsable(text, translatedText, sourceLang)) {
+                SubtitleTranslationCache.remove(cacheKey)
+                return@let
+            }
             if (token != renderGeneration) return
-            _script.value = ScriptUiState(text = translatedText, language = "$label（已转简体）")
-            SubtitlePlaybackCache.publish(chosenOption.url, translatedText, "$label（已转简体）", true)
+            _script.value = ScriptUiState(
+                text = translatedText,
+                language = "$label（中文译文）",
+                translated = true,
+            )
+            publishSubtitle(mediaId, chosenOption.url, translatedText, "$label（中文译文）", true)
             return
         }
         if (!config.ready) {
             if (token != renderGeneration) return
             _script.value = ScriptUiState(text = text, language = "$label（翻译未配置）")
-            SubtitlePlaybackCache.publish(chosenOption.url, text, "$label（翻译未配置）", false)
+            publishSubtitle(mediaId, chosenOption.url, text, "$label（翻译未配置）", false)
             return
         }
-        val cues = ScriptParser.parse(text)
+        val cues = originalCues
         if (cues.isEmpty()) return
         if (token != renderGeneration) return
         val originalByStart = cues.associateBy { it.startMs }
@@ -237,7 +281,7 @@ class PlayerViewModel(
             translationTotal = cues.size,
             translationEtaMs = estimateMs,
         )
-        SubtitlePlaybackCache.publish(chosenOption.url, text, translatingLabel, false)
+        publishSubtitle(mediaId, chosenOption.url, text, translatingLabel, false)
         val translated = try {
             JapaneseScript.translate(
                 cues = cues,
@@ -248,7 +292,7 @@ class PlayerViewModel(
                 if (token == renderGeneration) {
                     if (partial.any { cue ->
                             val original = originalByStart[cue.startMs]?.text
-                            original != null && needsTranslation(original) && original != cue.text
+                            original != null && TranslationText.needsTranslation(original) && original != cue.text
                         }
                     ) {
                         changed = true
@@ -262,8 +306,9 @@ class PlayerViewModel(
                         translationDone = done,
                         translationTotal = total,
                         translationEtaMs = (estimateMs - elapsed).coerceAtLeast(0L),
+                        translated = true,
                     )
-                    SubtitlePlaybackCache.publish(chosenOption.url, partialText, translatingLabel, true)
+                    publishSubtitle(mediaId, chosenOption.url, partialText, translatingLabel, true)
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -273,29 +318,40 @@ class PlayerViewModel(
             null
         }
         if (token != renderGeneration) return
-        val allChanged = translated != null &&
-            translated.all { cue ->
-                val original = originalByStart[cue.startMs]?.text
-                original == null || !needsTranslation(original) || original != cue.text
-            }
+        val allChanged = translated != null && TranslatedScriptValidator.isUsable(
+            original = ScriptParser.toSrt(cues.sortedBy { it.startMs }),
+            translated = ScriptParser.toSrt(translated),
+            sourceLang = sourceLang,
+        )
         _script.value = when {
             translated == null || !changed -> {
                 ScriptUiState(text = text, language = "$label（翻译失败）")
             }
             allChanged -> {
                 val translatedText = ScriptParser.toSrt(translated)
-                if (translatedCache.size >= 128) translatedCache.clear()
-                translatedCache[cacheKey] = translatedText
-                ScriptUiState(text = translatedText, language = "$label（已转简体）")
+                SubtitleTranslationCache.put(cacheKey, translatedText)
+                ScriptUiState(text = translatedText, language = "$label（中文译文）", translated = true)
             }
             else -> {
-                ScriptUiState(text = ScriptParser.toSrt(translated), language = "$label（翻译未完成）")
+                ScriptUiState(
+                    text = ScriptParser.toSrt(translated),
+                    language = "$label（翻译未完成）",
+                    translated = true,
+                )
             }
         }
         val finalState = _script.value
-        val finalTranslated = finalState.language.endsWith("（已转简体）") ||
-            finalState.language.endsWith("（翻译未完成）")
-        SubtitlePlaybackCache.publish(chosenOption.url, finalState.text, finalState.language, finalTranslated)
+        publishSubtitle(mediaId, chosenOption.url, finalState.text, finalState.language, finalState.translated)
+    }
+
+    private fun publishSubtitle(
+        mediaId: String?,
+        url: String,
+        text: String,
+        language: String,
+        translated: Boolean,
+    ) {
+        SubtitlePlaybackCache.publish(mediaId, url, text, language, translated)
     }
 
     private fun candidateScore(ref: ScriptRef, album: String): Int {
@@ -316,6 +372,32 @@ class PlayerViewModel(
     fun previous() = viewModelScope.launch { PlayerConnection.previous() }
 
     fun seekTo(positionMs: Long) = viewModelScope.launch { PlayerConnection.seekTo(positionMs) }
+
+    fun markAbStart() = viewModelScope.launch {
+        PlayerConnection.setAbStart(playerState.value.positionMs)
+    }
+
+    fun markAbEnd() = viewModelScope.launch {
+        PlayerConnection.setAbEnd(playerState.value.positionMs)
+    }
+
+    fun clearAbLoop() {
+        PlayerConnection.clearAbLoop()
+    }
+
+    fun addBookmark() {
+        val mediaId = playerState.value.mediaId ?: return
+        _bookmarks.value = bookmarks.add(mediaId, playerState.value.positionMs)
+    }
+
+    fun removeBookmark(createdAt: Long) {
+        val mediaId = playerState.value.mediaId ?: return
+        _bookmarks.value = bookmarks.remove(mediaId, createdAt)
+    }
+
+    fun seekBookmark(bookmark: TrackBookmark) {
+        viewModelScope.launch { PlayerConnection.seekTo(bookmark.positionMs) }
+    }
 
     fun setSpeed(speed: Float) = viewModelScope.launch {
         PlayerConnection.setSpeed(speed)
@@ -369,5 +451,4 @@ class PlayerViewModel(
 
     fun clearError() = viewModelScope.launch { PlayerConnection.clearError() }
 
-    private fun needsTranslation(text: String): Boolean = text.any { it.isLetterOrDigit() }
 }

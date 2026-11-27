@@ -32,11 +32,16 @@ class PlaybackQueue(
         val downloads = library.findDownloads(tracks.map { it.hash })
         val translations = library.metaTranslations.first()
         val workId = tracks.firstOrNull()?.workId ?: 0L
-        val workDownloaded = downloads.values.any { it.state == DownloadState.DONE && it.workId == workId } ||
-            (workId > 0L && library.downloadsOf(workId).any { it.state == DownloadState.DONE })
+        val workDownloaded = downloads.values.any { it.state == DownloadState.DONE && it.workId == workId }
         val sharedLocal = library.sharedLocalScript(workId)
+        val localByHash = tracks.associate { track ->
+            track.hash to localStored(
+                downloads[track.hash]?.takeIf { it.state == DownloadState.DONE }?.storedLocation(),
+            )
+        }
+        val allDownloadedRecords = tracks.all { downloads[it.hash]?.state == DownloadState.DONE }
         var shared = library.mergeSharedScripts(workId, tracks.flatMap { it.scripts })
-        if (shared.isEmpty() && tracks.any { it.scripts.isEmpty() }) {
+        if (!allDownloadedRecords && shared.isEmpty() && tracks.any { it.scripts.isEmpty() }) {
             shared = withTimeoutOrNull(6_000L) { asmr.detail(workId).getOrNull() }
                 ?.let { detail ->
                     library.mergeSharedScripts(workId, detail.tracks.flatMap { it.scripts })
@@ -46,7 +51,7 @@ class PlaybackQueue(
             val sharedForTrack = shared.forTrack(track.folders.joinToString(" / "), track.title)
             val download = downloads[track.hash]?.takeIf { it.state == DownloadState.DONE }
             val stored = download?.storedLocation()
-            val useLocal = stored != null && (stored.startsWith("content:") || File(stored).exists())
+            val useLocal = localByHash[track.hash] == true
             if (stored != null && !useLocal) {
                 com.asmr.player.util.AppLog.e("PLAY", "离线记录存在但文件不可读，改用在线：$stored")
             }
@@ -94,4 +99,7 @@ class PlaybackQueue(
     ): MediaItem = build(listOf(track), coverPath, nsfw).first()
 
     suspend fun resumePosition(trackHash: String, workId: Long): Long = library.positionOf(trackHash, workId)
+
+    private fun localStored(stored: String?): Boolean =
+        stored != null && (stored.startsWith("content:") || File(stored).exists())
 }
