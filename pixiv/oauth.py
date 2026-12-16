@@ -6,11 +6,9 @@ import base64
 import hashlib
 import json
 import secrets
+import sys
 import time
 
-import httpx
-
-from .config import Settings
 from .hoster import resolve, resolve_ech
 from . import ech_client, sni_client
 
@@ -80,15 +78,16 @@ class OAuthManager:
         }
         try:
             # 目录可能还不存在（首次启动、或 SITE_TOKEN_FILE 指到新建的目录），
-            # 不补这一步 write_text 会抛 FileNotFoundError；下面又把 OSError 吞掉，
-            # 结果就是「登录成功但 token 没落盘」，下次启动悄悄回到未登录。
+            # 不补这一步 write_text 会抛 FileNotFoundError；落盘失败不影响本次
+            # 会话使用，但必须报出来 —— 否则就是「登录成功但 token 没落盘」，
+            # 下次启动悄悄回到未登录。
             self._settings.token_file.parent.mkdir(parents=True, exist_ok=True)
             self._settings.token_file.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-        except OSError:
-            pass
+        except OSError as exc:
+            print(f"[oauth] 令牌落盘失败：{exc}", file=sys.stderr, flush=True)
 
     @staticmethod
     def _iso_utc():
