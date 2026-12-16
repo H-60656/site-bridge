@@ -34,10 +34,12 @@
 | 目录 | 是什么 | 消费方法 | 文档 |
 | --- | --- | --- | --- |
 | [`../hiwara/`](../hiwara/README-site-bridge.md) | Tauri Android 客户端（iwara.tv） | `iwara` —— 种子 IP 池 + 探测换 IP、浏览器 TLS 指纹、边缘主机快照 | [`hiwara-fold-in.md`](hiwara-fold-in.md)（整理记录）+ `hiwara/README-site-bridge.md`（构建） |
-| [`../asmr_player/`](../asmr_player/README.md) | ASMR 播放器 Android 客户端（asmr.one） | `asmr_one` —— ECH 是必需项、借道别的 CF anycast、裸 TCP 探可达再换 IP、媒体字节在另一台主机 | `asmr_player/README.md`（构建 / 已知限制 / 变更日志） |
-| [`../nightread/`](../nightread/README.md) | 夜读 Pixiv：Pixiv 小说 Android 客户端（Kotlin + Compose + NanoHTTPD） | `pixiv` —— DoH 查 A 与 type=65 的 ECH 配置、只协商 TLS 1.3 并下发 ECH、错误码 3 作废配置重取、直连与内置层并发赛跑 | [`nightread-fold-in.md`](nightread-fold-in.md)（整理记录）+ `nightread/README.md`（构建 / 已知限制 / 变更日志） |
 
-三者的构建环境与已知限制都写在自己的 README 里，不在这个目录重复。
+构建环境与已知限制都写在自己的 README 里，不在这个目录重复。
+
+另有两个 Android 客户端已拆成**独立公开仓库**，本仓库只在 `EXTERNAL_PROJECTS` 里留登记：
+[`asmr_player`](https://github.com/H-60656/asmr_player)（ASMR 播放器，消费 `asmr_one` 的方法）、
+[`nightread`](https://github.com/H-60656/nightread)（夜读 Pixiv，消费 `pixiv` 的方法）。
 
 ## 计划与记录
 
@@ -47,7 +49,7 @@
 | [`aegis/plans/2026-10-17-http-range-resume.md`](aegis/plans/2026-10-17-http-range-resume.md) | 让每个会吐字节的接口都支持 HTTP Range：上游支持的透传、只能整包取的本地切片（`site_bridge/ranges.py`） | 已完成 |
 | [`aegis/plans/2026-11-10-dnsrank.md`](aegis/plans/2026-11-10-dnsrank.md) | 新增共享库 `dnsrank/`：多 DNS 来源投票 + 三档可达性探测，只输出前两名 IP；连带引入第六类登记「共享库」与跨站方法卡 `methods/dns.md`。含「为什么排的是 IP 不是解析器」「锚为什么必须是『另一种失败方式』」「为什么 T2 刻意不校验证书」等取舍 | 已完成 |
 | [`hiwara-fold-in.md`](hiwara-fold-in.md) | 把 `hiwara/`（软件子项目）纳入整理的记录与后续清单：登记与归属、进版本控制的 470 个文件与行尾/二进制踩坑、`edit/` 为什么不入库、还差的 CI 三项、工具链搬家、以及四条「不建议做」 | 第 0/1 步已完成（登记、入库），CI 三项待补，第 3 步是可选项 |
-| [`nightread-fold-in.md`](nightread-fold-in.md) | 把 `nightread/`（软件子项目）纳入整理的记录：登记与归属、哪些重物与密钥不入库（jniLibs 三个 `.so`、keystore）、入库前修掉的一批缺陷（并发/取消/安全/生命周期）、以及「不做构建」的边界 | 已完成（登记、入库、缺陷修复） |
+| [`nightread-fold-in.md`](nightread-fold-in.md) | 把 `nightread/`（软件子项目）纳入整理的记录：登记与归属、哪些重物与密钥不入库（jniLibs 三个 `.so`、keystore）、入库前修掉的一批缺陷（并发/取消/安全/生命周期）、以及「不做构建」的边界 | 历史记录（该项目已拆到独立仓库 `H-60656/nightread`） |
 | [`registry.md`](registry.md) | **项目根目录怎么登记**：六个登记处各收什么、字段表、新增一个目录的四步、入库前先问的三件事（密钥 / 生成物 / 别人的东西）、校验方向哪边会报错、软件子项目为什么另有项目包。不是记录，是**当前有效的规则**，改登记表就回来改它 | 现行 |
 
 ## 读这些文档前需要知道的两件事

@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | **方法层** | [`DIRECT.md`](DIRECT.md) + [`docs/methods/`](docs/methods/README.md)（一站一张卡） | 四层手段（DNS / IP / TLS / 应用）怎么选、怎么验证；每一站的阻塞形态与可复用结论 |
 | **验证载体** | `site_bridge/` + 五个接口项目 | 把方法写成**能跑的代码**与**能回归的测试**，证明这条路今天仍然通；顺手就是一套自托管 HTTP 接口服务 |
-| **软件子项目** | `hiwara/`、`asmr_player/`、`nightread/`（三个 Android 客户端）与后续条目 | 真正给人用的软件：消费上面验证过的结论，不 import 框架、不挂路由、不进分享包 |
+| **软件子项目** | `hiwara/`（Android 客户端）与后续条目 | 真正给人用的软件：消费上面验证过的结论，不 import 框架、不挂路由、不进分享包 |
 
 每张方法卡都有可执行的对照物：卡上写的每个结论，背后都有对应代码与离线单测。链路一变
 先跑单测——分得清是「方法失效了」还是「自己记错了」，这是留下这一层的唯一理由。
@@ -49,37 +49,23 @@ Pixiv 官方 App API（`app-api.pixiv.net`）调用方式（请求签名、OAuth
 >
 > 它配套一个**独立公开仓库** [`hiwara-endpoints`](https://github.com/H-60656/hiwara-endpoints)：GitHub Actions 定时在境外扫 iwara 视频、抽出用到的边缘主机（花名 CDN）、解析并逐台验活，发布成 `endpoints.json`（每小时两轮 cron；GitHub 自带调度常不准时，故另有 `cron/cloudflare/` Worker 定时触发 `workflow_dispatch` 兜底）。App 启动时拉下来灌进 DNS 缓存，省掉逐台现查 DoT。那个仓库有自己的 `.git`，因此被本仓库 `.gitignore` 排除。
 >
-> 另一个**软件子项目 `asmr_player/`**：ASMR 播放器的 Android 客户端（Kotlin + Compose + Media3）。
-> 它把 asmr.one 那一站验证过的四件事搬进了 App：**ECH 是必需项**（Android 自带的 Conscrypt/OkHttp
-> 没有 ECH 入口，所以用 native BoringSSL + JNI 自己发 ClientHello）、**借道别的 Cloudflare anycast
-> 种子**（本站边缘 IP 被 IP 级阻断）、**裸 TCP 探可达再换 IP**、**媒体字节在另一台主机**
-> （`raw.kiko-play-niptan.one`，要单独钉）。同样**不是**接口项目：没有 `run.py`、不 import 框架、
-> 不挂路由、不进分享包（登记在 `SOFTWARE_PROJECTS` 里，`uses_methods=("asmr_one",)`）。源码入库，
-> 但 `app/src/main/cpp/libs/` 那两份预编译 BoringSSL 静态库（41 MB，占该子项目 93%）刻意不入库 ——
-> 任何装了 NDK 27 + Go 的机器都能照 `asmr_player/README.md` 第四节重编；构建说明、已知限制
-> （只打 arm64-v8a、未在真机跑过等）都在那份 README 里。3.5.41 起多了一条随包的
-> **离线翻译**链路：`app/src/main/assets/bergamot/` 里是 Mozilla Bergamot 的 WASM 引擎
-> （5.2 MB，模型首次启用时按需下载并校验 sha256），配合 `data/translate/` 在线翻译兜底。
-> 3.5.53 起数据源从一个变成三个：**ASMR.one**（ECH 隧道）、**ASMR Hentai**（`newapi.asmrhentai.net`
-> 直连）、**ASMR Moon**（`asmrmoon.com` 的 AList 接口，根域会弹 Cloudflare 人机验证，App 只开
-> 应用内验证页 `MoonVerifyActivity` 把 `cf_clearance` 转给 OkHttp，不绕过验证）；三者作品 ID 各占
-> 一段命名空间，缓存 / 书签 / 下载互不串号（`domain/SourceId.kt`）。
+> 另外两个 Android 客户端已拆成**独立的公开仓库**（代码、预编译库、签名材料、构建说明都归
+> 它们自己管，本仓库只在 `EXTERNAL_PROJECTS` 里留一条登记与链接，`.gitignore` 排除整目录）：
 >
-> 第三个**软件子项目 `nightread/`**：Pixiv 小说的 Android 客户端（Kotlin + Compose + NanoHTTPD），
-> 「夜读 Pixiv」1.0.93。它把 pixiv 那一站验证过的四件事搬进了 App：**DoH 查 A 记录与 type=65 的 ECH
-> 配置**、**只协商 TLS 1.3 并用 `SSL_set1_ech_config_list` 下发 ECH**、**ECH 被边缘拒答（错误码 3）
-> 就作废配置重新拉取**、**直连与内置层并发赛跑取先成功者**。它与前两个的区别是连接层**三通道并存**：
-> OkHttp 直连、`native/novelcrypto.c` 经 JNI 驱动 OpenSSL 4.x（IP 池 + DoH + ECH）、以及 App 自己
-> 在 127.0.0.1:8765 拉起的**内置 HTTP 接口**（`/api/novel/*`、`/api/image` 等，图片只放行
-> `*.pximg.net`）；图片在 App 内部也统一走这条本地回环，补 `Referer` 绕开防盗链。同样**不是**接口
-> 项目：没有 `run.py`、不 import 框架、不挂路由、不进分享包（登记在 `SOFTWARE_PROJECTS` 里，
-> `uses_methods=("pixiv",)`）。源码入库，`app/src/main/jniLibs/arm64-v8a/` 三个预编译 `.so`
-> （7.9 MB）不入库 —— 其中 `libssl.so`/`libcrypto.so` 与 `openssl-libs/android-arm64/` 里的同名文件
-> 逐字节相同（拷过来即可），`libnovelcrypto.so` 由 `native/novelcrypto.c` 一条 clang 命令重编。
-> 签名材料（`keystore.properties` + `nightread-release.jks`，含明文口令）**绝不入库**。已知限制：
-> 只打 arm64-v8a、正文需登录态、ECH 在部分网络被 RST、系列章节只取首页 30 章、**未在真机上做过
-> 完整回归** —— 全部写在 `nightread/README.md` 里，整理细节见
-> [`docs/nightread-fold-in.md`](docs/nightread-fold-in.md)。
+> - [`asmr_player`](https://github.com/H-60656/asmr_player)（ASMR 播放器 3.6.0）：把 asmr.one
+>   那一站验证过的四件事搬进 App —— **ECH 是必需项**（Android 自带的 Conscrypt/OkHttp 没有 ECH
+>   入口，所以 native BoringSSL + JNI 自己发 ClientHello）、**借道别的 Cloudflare anycast 种子**
+>   （本站边缘 IP 被 IP 级阻断）、**裸 TCP 探可达再换 IP**、**媒体字节在另一台主机**。3.5.53 起
+>   数据源三路（ASMR.one / ASMR Hentai / ASMR Moon），作品 ID 各占一段命名空间，缓存与书签
+>   互不串号；3.5.41 起随包带 Mozilla Bergamot 离线翻译引擎。构建、已知限制（只打 arm64-v8a、
+>   未在真机回归）与变更日志都在该仓库的 `README.md`。
+> - [`nightread`](https://github.com/H-60656/nightread)（夜读 Pixiv 1.0.93）：把 pixiv 那一站
+>   验证过的四件事搬进 App —— **DoH 查 A 记录与 type=65 的 ECH 配置**、**只协商 TLS 1.3 并用
+>   `SSL_set1_ech_config_list` 下发 ECH**、**ECH 被边缘拒答（错误码 3）就作废配置重取**、
+>   **直连与内置层并发赛跑取先成功者**。连接层三通道并存：OkHttp 直连、`native/novelcrypto.c`
+>   经 JNI 驱动 OpenSSL 4.x、以及 App 自己在 127.0.0.1:8765 拉起的**内置接口**（图片只放行
+>   `*.pximg.net`）。整理记录见 [`docs/nightread-fold-in.md`](docs/nightread-fold-in.md)（拆仓后
+>   保留作历史）。
 
 ## 目录
 
@@ -488,31 +474,8 @@ site-bridge/
 │   ├── cron/cloudflare/              定时触发 workflow_dispatch 的 Worker（GitHub 自带 cron 不准时时的兜底）
 │   ├── scripts/collect.py             采集脚本（纯标准库；TLS1.3-only + ALPN h1 + Referer/X-Site 才能过 Cloudflare）
 │   └── endpoints.json                 产物：30 台边缘主机的「主机名 → 地址」映射（被 hiwara 的 snapshot.rs 拉取）
-├── asmr_player/                        软件子项目：ASMR 播放器 Android 客户端（同样无 run.py、不进分享包）
-│   ├── README.md         构建步骤 / 已知限制 / 目录说明（版本号与变更日志都在这里）
-│   ├── app/src/main/cpp/ 内置接口层：asmr_ech.c（BoringSSL + JNI：TLS1.3 + ECH + HTTP/1.1 + Range）
-│   │   ├── boringssl/include/  BoringSSL 头文件（入库）
-│   │   └── libs/arm64-v8a/     预编译 libssl.a + libcrypto.a（41 MB，**刻意不入库**，照 README 第四节重编）
-│   └── app/src/main/java/com/asmr/player/
-│       ├── data/remote/  EchTunnel（本地回环隧道 + 节点并行竞速）/ Upstream（CF 节点池）/ SeedProvider（DoH 种子）
-│       │                 + AsmrHentaiSource / AsmrMoonSource / MoonCookieStore（另两个数据源）
-│       ├── data/local/   Room：收藏 / 历史 / 下载 / 书签 / 统计   data/repo/  直连 + 备用接口路由
-│       ├── data/translate/  在线翻译 + BergamotEngine（离线 WASM）；assets/bergamot/ 随包 5.2 MB
-│       ├── player/       PlaybackService（Media3）/ 队列 / 睡眠定时 / A-B 循环 / 音频效果
-│       ├── download/     前台下载服务与存储落盘
-│       └── ui/           Compose 界面：home / search / detail / player / library / settings / moon
-├── nightread/                          软件子项目：夜读 Pixiv（Pixiv 小说客户端，同样无 run.py、不进分享包）
-│   ├── README.md         功能 / 三通道连接策略 / 内置接口清单 / 构建与已知限制（版本更新记录在这里）
-│   ├── native/novelcrypto.c  JNI + OpenSSL：DoH、TLS1.3、ECH、HTTP/1.1（另有 CMakeLists.txt，默认不接入构建）
-│   ├── app/src/main/jniLibs/arm64-v8a/  libnovelcrypto.so / libssl.so / libcrypto.so（7.9 MB，**刻意不入库**）
-│   └── app/src/main/java/com/nightread/pixiv/
-│       ├── net/      Router（直连 / 内置层 / 并发赛跑）/ OkTransport / EchTransport / Doh / Pools / OAuth
-│       ├── bridge/   BridgeServer（NanoHTTPD 本地接口）+ BridgeService（前台服务）
-│       ├── data/     Room（历史 / 收藏 / 下载队列）+ 图片、正文、API 三级缓存 + SAF 归档
-│       ├── export/   EpubExporter（手写 EPUB3）
-│       ├── novel/    正文解析（分段、插图定位）
-│       ├── core/     Container（手写依赖容器）/ AppSettings / Logx
-│       └── ui/       Compose 界面：发现 / 搜索 / 详情 / 阅读 / 书架 / 下载 / 登录 / 设置
+├── asmr_player/                       独立公开仓库（不进本仓库，见 .gitignore）：ASMR 播放器 Android 客户端
+├── nightread/                         独立公开仓库（不进本仓库，见 .gitignore）：夜读 Pixiv（Pixiv 小说客户端）
 ├── dnsrank/                             共享库：解析结果置信度排名（**不是接口项目、无 run.py、不进分享包**）
 │   ├── README.md         用法、契约、以及「将来哪个站点 import 它就把它加进那个分享包」的告示
 │   ├── model.py          Ranking / Candidate / SourceReport（全 frozen）+ 原因码常量
@@ -561,7 +524,7 @@ site-bridge/
 │   │   └── dns.md                      跨站方法卡：怎样才算拿到干净的解析结果（不属于任何一站）
 │   ├── registry.md                     项目根目录怎么登记（六个登记处、字段表、入库前三问）—— 是现行规则，不是记录
 │   ├── hiwara-fold-in.md               把 hiwara/ 纳入整理的记录与后续清单（已入库，CI 三项待补）
-│   ├── nightread-fold-in.md            把 nightread/ 纳入整理的记录（已入库，静态审查修掉的缺陷清单）
+│   ├── nightread-fold-in.md            把 nightread/ 纳入整理的记录（项目已拆到独立仓库，文档留作历史）
 │   └── aegis/plans/                    实施计划正文（站点抽象、HTTP Range 断点续传、dnsrank 等）
 ├── tests/                              单元测试（1178 项：框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 46 + 软件包 30 + 结构 22 + dnsrank 81）
 ├── openssl-libs/                       项目自带的 OpenSSL 4.x 动态库（按 平台-架构 分目录，供 ECH 模式优先加载）
@@ -573,7 +536,7 @@ site-bridge/
     ├── sites.py             构建侧的登记表（唯一事实来源：验证载体 / 扩展 / 软件子项目 / 共享库 / 独立仓库 / 根目录归属）
     ├── check_boundary.py    整理自检（依赖方向 + 出入口布局 + 路由差集 + 注册表↔运行时 + 根目录归属 + 方法卡）
     ├── make_share_packages.py  一键生成九个分享包（接口包 / 扩展包 / 组合包）
-    └── make_project_packages.py 一键生成软件子项目源码包（hiwara / asmr_player / nightread，按四标准验收）
+    └── make_project_packages.py 一键生成软件子项目源码包（hiwara，按四标准验收）
 ```
 
 ## 配置（环境变量 / .env）
@@ -717,7 +680,7 @@ main(site=SITE)
 
 > 不是每个新目录都要变成接口项目。想让一个目录先待着（没有 `run.py`、不挂路由），按它**实际是什么**登记：
 >
-> - 要做成给人用的软件（App / 桌面端 / 脚本工具）→ `SOFTWARE_PROJECTS`，用 `uses_methods=("iwara",)` 说清它消费哪几站的方法，`check_boundary.py` 会核对那几站真的登记过、方法卡也真的在（现成的三条：`hiwara` 用 `iwara`、`asmr_player` 用 `asmr_one`、`nightread` 用 `pixiv`）；
+> - 要做成给人用的软件（App / 桌面端 / 脚本工具）→ `SOFTWARE_PROJECTS`，用 `uses_methods=("iwara",)` 说清它消费哪几站的方法，`check_boundary.py` 会核对那几站真的登记过、方法卡也真的在（现成的一条：`hiwara` 用 `iwara`；两个 Android 客户端已拆成独立仓库，见 `EXTERNAL_PROJECTS`）；
 > - 是别人的仓库、本仓库不跟踪它 → `EXTERNAL_PROJECTS`。
 >
 > 两类都不进 `SITES`，所以不影响分享包数量与路由对账。软件子项目**不需要**为了被登记而升成接口项目 —— 只有当它自己要验证链路时，才另外补一个验证载体。
@@ -1183,7 +1146,7 @@ python scripts/make_project_packages.py --check # 软件子项目包验收（不
 2. 站点只许 import 框架、自己和共享库（**各站点互不依赖**，`iwara` 不许 import `pixiv`，`asmr_one` 谁都不许 import）；扩展只许 import 框架、自己、共享库和宿主站点；共享库反过来只许依赖标准库与第三方库 —— 它一旦 import 框架或站点就再也拆不出去了；
 3. 出入口布局成立：`pixiv/run.py`、`iwara/run.py`、`asmr_one/run.py`、`ehviewer/run.py` 与 `github/run.py` 五个接口入口都在且同级，`novel/run.py`、`iwara_web/run.py`、根 `run.py` **都不存在**（两个扩展由扩展机制启用），且 `novel/extension.py`、`iwara_web/extension.py` 两个扩展入口存在；
 4. 路由对账：先建框架外壳（只有 `/api/health` 与导航页），再建各站点应用与「挂上扩展」的应用，断言 —— `iwara` 比外壳多出的恰好是那 10 条 `/api/iwara/*`、`asmr_one` 多出的恰好是那 7 条 `/api/asmr/*`、`ehviewer` 多出的恰好是那 9 条 `/api/eh/*`、`github` 多出的恰好是那 11 条 `/api/github/*`（多一条少一条都算越界）、各站点的路由**互不相交**（`pixiv` 上没有任何 `/api/iwara` 或 `/api/asmr`，`iwara` / `asmr_one` 上没有任何 Pixiv 接口）、每个扩展比宿主多出的恰好是它声明的那些路径；同时比对 `scripts/sites.py` 的登记与运行时 `SITE` 的 name / title / version / directory / required_files 一致。**pixiv 的自有路由（54 条）不在逐条对账范围内**：它含 `/img` 与 `/img/{path:path}` 通配，手抄全集维护成本高于收益，所以它只受「站点之间路由不许相交」的间接约束（原因写在 `scripts/sites.py` 的 `SITE_ROUTE_PATHS` 上方）；
-5. **根目录归属**：根目录下每个目录都得在 `scripts/sites.py` 里说清是哪一类 —— 验证载体（`SITES`）/ 扩展（`EXTENSIONS`）/ 软件子项目（`SOFTWARE_PROJECTS`，如 `hiwara/`、`asmr_player/`、`nightread/`）/ 共享库（`SHARED_LIBRARIES`，如 `dnsrank/`）/ 独立仓库（`EXTERNAL_PROJECTS`，如 `hiwara-endpoints/`）/ 基础设施（`INFRA_DIRS`：`site_bridge/`、`tests/`、`scripts/`、`docs/`、`examples/`、`data/`、`openssl-libs/`、`_scratch/`、`_tmp_tests/`）。冒出一个没登记的目录就直接失败，不会再出现「根目录这个 `hiwara/` 是哪来的、能不能删」要靠翻提交记录才能回答的事。这条也是**把一个新子项目纳入整理的入口**：先登记，再让它自己逐步满足上面四条；
+5. **根目录归属**：根目录下每个目录都得在 `scripts/sites.py` 里说清是哪一类 —— 验证载体（`SITES`）/ 扩展（`EXTENSIONS`）/ 软件子项目（`SOFTWARE_PROJECTS`，如 `hiwara/`）/ 共享库（`SHARED_LIBRARIES`，如 `dnsrank/`）/ 独立仓库（`EXTERNAL_PROJECTS`，如 `hiwara-endpoints/`、`asmr_player/`、`nightread/`）/ 基础设施（`INFRA_DIRS`：`site_bridge/`、`tests/`、`scripts/`、`docs/`、`examples/`、`data/`、`openssl-libs/`、`_scratch/`、`_tmp_tests/`）。冒出一个没登记的目录就直接失败，不会再出现「根目录这个 `hiwara/` 是哪来的、能不能删」要靠翻提交记录才能回答的事。这条也是**把一个新子项目纳入整理的入口**：先登记，再让它自己逐步满足上面四条；
 6. **方法层**：每个接口项目都得有 `method_doc`，且那张卡（`docs/methods/<站点>.md`）真的在盘上；每个软件子项目声明的 `uses_methods` 里写的站点，都得登记在 `SITES` 里、且那一站的卡片同样存在。这是「接口项目只是验证载体」这句话的落地检查：卡片是验证留下的结论，软件子项目照着它实现，两边断一头就会报出来。反方向不查 —— 一张卡可以暂时没有软件子项目在用它。
 
 改了 imports、挪了路由或动了入口脚本后跑一下它，比等到运行时才 404 省事。测试给 `novel` 那一层的用例统一走 helper（`tests/test_bridge.py`），因为三台账 / 配置 / 书架 / 阅读器页面现在都由扩展挂载，用框架外壳或 `pixiv.app.create_app` 打这些路径会 404。
@@ -1230,26 +1193,24 @@ python scripts/make_share_packages.py --check    # 只自检内容、不写 zip
 分享包面向「跑接口服务」，项目包面向「编译出这个版本的安装包」。`SOFTWARE_PROJECTS` 里登记的每个软件子项目各有一份：
 
 ```bash
-python scripts/make_project_packages.py            # 三个包全做，写进 dist/
+python scripts/make_project_packages.py            # 全做（当前只有 hiwara 一份），写进 dist/
 python scripts/make_project_packages.py --list     # 只列有哪些包
-python scripts/make_project_packages.py nightread  # 只做一个（按名字）
+python scripts/make_project_packages.py hiwara     # 只做一个（按名字）
 python scripts/make_project_packages.py --check    # 只验收四标准、不写 zip
 ```
 
 | key | 压缩包 | 内容 |
 | --- | --- | --- |
 | `hiwara` | `hiwara-0.3.7-src.zip` | Tauri 客户端全部源码（Vue + Rust + 两个 tauri 插件 + 完整 Android 工程） |
-| `asmr_player` | `asmr_player-3.5.59-src.zip` | Kotlin / Compose 客户端源码（不含 41 MB 的 BoringSSL 静态库） |
-| `nightread` | `nightread-1.0.93-src.zip` | Kotlin / Compose 客户端源码（不含 7.5 MB 预编译 `.so` 与签名） |
 
 **四条标准，每条都是脚本里的可执行断言**（不是写在文档里的口号）：
 
 1. **能复现构建** —— 包里必须有登记在 `sites.py` 的构建入口（`build_android.ps1` / `gradlew`）、全部版本锁文件（`package-lock.json`、`Cargo.lock`、`gradle-wrapper.properties`）、以及三处版本权威文件。工具链要求写进 `PACKAGE.json` 的 `toolchain` 与 `BUILD.md`（Gradle 版本、AGP、Kotlin、NDK、JDK 都是从构建文件现场解析的，不手写）。
 2. **版本可追溯** —— 版本号从 `package.json` / `tauri.conf.json` / `Cargo.toml` / `app/build.gradle.kts` 现场解析，几个来源不一致就报错；`PACKAGE.json` 记下打包时的完整 commit、分支与未提交改动清单，锁文件带 sha256。
-3. **内容最小** —— 只带 `git ls-files` 认定的入库文件（工作区里 7549 MB 的 hiwara 只出 14 MB），构建产物 / 依赖缓存 / 工具目录一律排除。三个包都不含 node_modules、target、build、.gradle，也不含那个 5 MB 之外无例外的重物。
+3. **内容最小** —— 只带 `git ls-files` 认定的入库文件（工作区里 7549 MB 的 hiwara 只出 14 MB），构建产物 / 依赖缓存 / 工具目录一律排除。包里不含 node_modules、target、build、.gradle。
 4. **无敏感信息** —— 路径黑名单（`*.keystore` / `*.jks` / `keystore.properties` / `local.properties` / `*.log`）+ 内容特征扫描（私钥块、云服务凭据、签名口令字面量），写 zip 之后再回读一遍独立校验。`keystore.properties.example` 是要随包走的模板，不在黑名单里。
 
-每份包内都有 `PACKAGE.json`（机器读）与 `BUILD.md`（人读）：前者是版本、来源、工具链、锁文件哈希、排除项的结构化清单，后者把「补回什么、怎么补、为什么这几样不随包走」写成步骤 —— 比如 asmr_player 的 BoringSSL 要从源码重编、nightread 的两个 `.so` 可以从仓库根的 `openssl-libs/android-arm64/` 直接拷。
+每份包内都有 `PACKAGE.json`（机器读）与 `BUILD.md`（人读）：前者是版本、来源、工具链、锁文件哈希、排除项的结构化清单，后者把「补回什么、怎么补、为什么这几样不随包走」写成步骤 —— 比如 hiwara 的前端依赖要 `npm ci` 重装、Rust 依赖首次构建按 `Cargo.lock` 拉取、`node_modules` 与 `target` 都不随包。
 
 > 重物不进包是有意的：静态库和预编译产物都能从源码重建，塞进包里只是让包变大 40 MB 还说不清它是谁编的。`PACKAGE.json` 的 `absent` 字段逐个列出「没带的东西 + 怎么补」，`restore` 给出可执行步骤。
 
@@ -1274,7 +1235,8 @@ python scripts/make_project_packages.py --check    # 只验收四标准、不写
 | `.venv/`、`venv/` | **不要拷** | 虚拟环境里写死了源机器的绝对路径，拷过去必坏；目标机器上重新 `python -m venv .venv`（或干脆不用 venv） |
 | `__pycache__/`、`*.pyc` | **不要拷** | 与 Python 版本绑定，没有意义 |
 | `tests/`、`scripts/`、`examples/` | 可选 | 只是测试、自检脚本与调用示例 |
-| `hiwara/`、`asmr_player/`、`nightread/` | **不要拷** | 三个软件子项目（Android 客户端），跟接口服务无关；它们各自有一份源码包，见下面「软件子项目的项目包」一节 |
+| `hiwara/` | **不要拷** | 软件子项目（Android 客户端），跟接口服务无关；它有一份源码包，见上面「软件子项目的项目包」一节 |
+| `asmr_player/`、`nightread/` | 不存在，不用管 | 两个 Android 客户端已拆成独立仓库（`H-60656/asmr_player`、`H-60656/nightread`），本仓库只留登记 |
 
 一键打包（排除不该带的东西）：
 
@@ -1283,7 +1245,7 @@ Windows（PowerShell，先 `robocopy` 暂存一份干净的副本再压缩，这
 ```powershell
 $stage = "$env:TEMP\site-bridge"   # 目录名会成为压缩包里的根文件夹，保持 site-bridge
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-robocopy . $stage /E /XD .venv venv __pycache__ dist _tmp_tests data _scratch hiwara hiwara-endpoints asmr_player nightread /XF .env tokens.json history.jsonl *.pyc /NFL /NDL /NJH /NJS /NP
+robocopy . $stage /E /XD .venv venv __pycache__ dist _tmp_tests data _scratch hiwara hiwara-endpoints /XF .env tokens.json history.jsonl *.pyc /NFL /NDL /NJH /NJS /NP
 Compress-Archive -Path $stage -DestinationPath "dist\site-bridge.zip" -Force
 Remove-Item $stage -Recurse -Force
 ```
@@ -1297,7 +1259,7 @@ Linux / macOS（Windows 10 1803+ 自带的 `tar` 也可以直接用这条命令�
 ```bash
 tar --exclude=.venv --exclude=venv --exclude=__pycache__ --exclude=.env \
     --exclude=tokens.json --exclude=history.jsonl --exclude=data --exclude=dist --exclude=_tmp_tests \
-    --exclude=_scratch --exclude=hiwara --exclude=hiwara-endpoints --exclude=asmr_player --exclude=nightread \
+    --exclude=_scratch --exclude=hiwara --exclude=hiwara-endpoints \
     --exclude=.git --exclude='*.pyc' -czf dist/site-bridge.tar.gz .
 ```
 

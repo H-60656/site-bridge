@@ -1,5 +1,11 @@
 # 把 `nightread/` 纳入整理的记录
 
+> **本文是历史记录。** 2026-12-16 起 `nightread/` 已拆成独立的公开仓库
+> [`H-60656/nightread`](https://github.com/H-60656/nightread)：源码、`jniLibs` 预编译 `.so`、
+> 签名材料与构建说明都归那个仓库管，本仓库只在 `scripts/sites.py` 的 `EXTERNAL_PROJECTS`
+> 里留一条登记，`.gitignore` 排除 `nightread/` 整目录。下面写的「登记在 `SOFTWARE_PROJECTS`」
+> 「本仓库是它唯一的版本历史」等描述都是拆仓之前的状态。
+
 `nightread/`（夜读 Pixiv，`com.nightread.pixiv` 1.0.93）是**软件子项目**：登记在
 `scripts/sites.py` 的 `SOFTWARE_PROJECTS` 里（`uses_methods=("pixiv",)` —— 它把 pixiv
 那一站验证过的「DoH 拿 ECH 配置 + 固定 IP 池 / 只协商 TLS 1.3 并下发 ECH / 错误码 3 就作废

@@ -102,11 +102,12 @@ class RegistryTestCase(unittest.TestCase):
             # 每个软件子项目都得说清「它消费的是哪一站的方法」——空着等于没说清
             # 它到底验证过什么，而那一层正是这个项目要交付的东西。
             self.assertTrue(software.uses_methods, software.name)
-        # 现有三个，别在改名时悄悄漏掉一个。
-        self.assertEqual(set(names), {"hiwara", "asmr_player", "nightread"})
+        # 现有条目，别在改名时悄悄漏掉一个。
+        self.assertEqual(set(names), {"hiwara"})
 
         self.assertEqual(
-            [item.name for item in sites.EXTERNAL_PROJECTS], ["hiwara-endpoints"]
+            [item.name for item in sites.EXTERNAL_PROJECTS],
+            ["hiwara-endpoints", "asmr_player", "nightread"],
         )
         external = sites.EXTERNAL_PROJECTS_BY_NAME["hiwara-endpoints"]
         self.assertTrue(external.upstream.startswith("https://"))
@@ -114,6 +115,16 @@ class RegistryTestCase(unittest.TestCase):
         # （这里是软件子项目 hiwara/，不是接口项目）。
         self.assertIn(external.consumed_by, sites.dir_owners())
         self.assertTrue((PROJECT_ROOT / external.consumed_by).is_dir())
+
+        # 拆出去的 Android 客户端：各有自己的公开远端，且不能再被当成软件子项目。
+        for name in ("asmr_player", "nightread"):
+            with self.subTest(project=name):
+                self.assertNotIn(name, sites.SOFTWARE_PROJECTS_BY_NAME)
+                self.assertTrue(
+                    sites.EXTERNAL_PROJECTS_BY_NAME[name].upstream.startswith(
+                        "https://github.com/H-60656/"
+                    )
+                )
 
     def test_shared_libraries_declare_what_makes_them_libraries(self):
         """共享库：名字唯一、摘要非空、说明文件在、且不混进别的登记处。

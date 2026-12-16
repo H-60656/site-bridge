@@ -96,13 +96,14 @@ class ExclusionRuleTestCase(unittest.TestCase):
     def test_data_package_in_java_sources_is_kept(self):
         """``com/foo/data/`` 是真源码，不能被当成构建产物排掉。
 
-        这是实际踩过的坑：``data`` 一度按全层级匹配，把 asmr_player 的 55 个
-        和 nightread 的 14 个源文件排掉，整个 data 层从包里消失。
+        这是实际踩过的坑：``data`` 一度按全层级匹配，把 Android 客户端里几十个
+        源文件排掉，整个 data 层从包里消失（那两个客户端现在是独立仓库，这条
+        规则仍然生效）。
         """
         for relative in (
-            "app/src/main/java/com/asmr/player/data/local/AppDatabase.kt",
-            "app/src/main/java/com/nightread/pixiv/data/Db.kt",
-            "app/src/test/java/com/asmr/player/data/prefs/AudioTuningTest.kt",
+            "app/src/main/java/com/example/player/data/local/AppDatabase.kt",
+            "app/src/main/java/com/example/reader/data/Db.kt",
+            "app/src/test/java/com/example/player/data/prefs/AudioTuningTest.kt",
         ):
             with self.subTest(relative=relative):
                 self.assertEqual(packaging.exclude_reason(relative), "")
@@ -115,7 +116,7 @@ class ExclusionRuleTestCase(unittest.TestCase):
     def test_credentials_and_secrets_are_excluded(self):
         for relative in (
             "keystore.properties",
-            "nightread-release.jks",
+            "app-release.jks",
             "android.keystore",
             "local.properties",
             ".env",
@@ -182,7 +183,6 @@ class StagedProjectTestCase(unittest.TestCase):
                 self.assertTrue(manifest["toolchain"])
 
     def test_version_comes_from_the_authoritative_file(self):
-        by_name = {project.name: project for project in packaging.SOFTWARE_PROJECTS}
         hiwara = self.staged["hiwara"].manifest
         self.assertEqual(hiwara["version"], "0.3.7")
         self.assertEqual(hiwara["versionCode"], "8")
@@ -191,13 +191,6 @@ class StagedProjectTestCase(unittest.TestCase):
             "src-tauri/tauri.conf.json",
             "src-tauri/Cargo.toml",
         })
-        asmr = self.staged["asmr_player"].manifest
-        self.assertEqual(asmr["version"], "3.5.59")
-        self.assertEqual(asmr["versionCode"], "146")
-        self.assertEqual(asmr["name"], by_name["asmr_player"].name)
-        nightread = self.staged["nightread"].manifest
-        self.assertEqual(nightread["version"], "1.0.93")
-        self.assertEqual(nightread["versionCode"], "94")
 
     def test_lock_files_are_present_with_hashes(self):
         for name, staged in self.staged.items():
@@ -217,13 +210,11 @@ class StagedProjectTestCase(unittest.TestCase):
 class SecretScanTestCase(unittest.TestCase):
     """内容扫描容易误报，这里把「该报」和「不该报」都钉住。"""
 
-    def test_pixiv_public_constant_is_not_flagged(self):
-        """PixivCrypto.kt 里的 SECRET 是网页端公开常量，任何第三方客户端都用。"""
-        staged = packaging.stage(
-            next(p for p in packaging.SOFTWARE_PROJECTS if p.name == "nightread")
-        )
-        problems = packaging.check_no_secrets(staged)
-        self.assertEqual(problems, [])
+    def test_public_constant_is_not_flagged(self):
+        """``SECRET = "lsACyCD94..."`` 这类网页端公开常量是误报，不能拦包。"""
+        sample = 'SECRET = "lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj"'
+        hit = [pattern for pattern, _ in packaging.SECRET_PATTERNS if re.search(pattern, sample)]
+        self.assertEqual(hit, [])
 
     def test_keystore_template_is_not_flagged(self):
         staged = packaging.stage(
@@ -255,7 +246,7 @@ class PackageOutputTestCase(unittest.TestCase):
         self.patch = patch.object(packaging, "DIST_DIR", self.dist)
         self.patch.start()
         self.addCleanup(self.patch.stop)
-        self.project = next(p for p in packaging.SOFTWARE_PROJECTS if p.name == "nightread")
+        self.project = next(p for p in packaging.SOFTWARE_PROJECTS if p.name == "hiwara")
         self.staged = packaging.stage(self.project)
 
     def tearDown(self):
@@ -263,12 +254,12 @@ class PackageOutputTestCase(unittest.TestCase):
 
     def test_zip_has_one_root_folder_named_after_the_project(self):
         target = packaging.write_zip(self.staged)
-        self.assertEqual(target.name, "nightread-1.0.93-src.zip")
+        self.assertEqual(target.name, "hiwara-0.3.7-src.zip")
         with zipfile.ZipFile(target) as archive:
             names = archive.namelist()
-        self.assertTrue(all(name.startswith("nightread/") for name in names))
-        self.assertIn("nightread/PACKAGE.json", names)
-        self.assertIn("nightread/BUILD.md", names)
+        self.assertTrue(all(name.startswith("hiwara/") for name in names))
+        self.assertIn("hiwara/PACKAGE.json", names)
+        self.assertIn("hiwara/BUILD.md", names)
 
     def test_inspect_zip_accepts_its_own_output(self):
         """回读用的根目录名必须和写进去的一致（曾经从 zip 名反推，全量误报）。"""
@@ -280,13 +271,13 @@ class PackageOutputTestCase(unittest.TestCase):
 
     def test_inspect_zip_flags_a_wrong_root_name(self):
         target = packaging.write_zip(self.staged)
-        _, _, problems = packaging.inspect_zip(target, "nightread-1.0.93-src")
+        _, _, problems = packaging.inspect_zip(target, "hiwara-0.3.7-src")
         self.assertTrue(any("不在同名根文件夹里" in item for item in problems))
 
     def test_build_doc_renders_with_real_manifest(self):
         doc = packaging.render_build_doc(self.staged)
-        self.assertIn("nightread", doc)
-        self.assertIn("1.0.93", doc)
+        self.assertIn("hiwara", doc)
+        self.assertIn("0.3.7", doc)
         self.assertIn(self.staged.manifest["buildCommand"], doc)
         self.assertIn("敏感信息", doc)
 

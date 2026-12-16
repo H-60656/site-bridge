@@ -26,9 +26,9 @@
 | --- | --- | --- | --- |
 | `SITES` | **验证载体**：有 `run.py`、能被框架启动、自带路由的接口项目 | `pixiv` `iwara` `asmr_one` `ehviewer` `github` | 是（各自一个包） |
 | `EXTENSIONS` | **扩展**：挂在某个站点上、没有自己的 `run.py` | `novel`（宿 pixiv）、`iwara_web`（宿 iwara） | 是（各自一个包） |
-| `SOFTWARE_PROJECTS` | **软件子项目**：把方法做成给人用的软件，不 import 框架 | `hiwara` `asmr_player` `nightread` | 否（另有软件项目包，见下） |
+| `SOFTWARE_PROJECTS` | **软件子项目**：把方法做成给人用的软件，不 import 框架 | `hiwara` | 否（另有软件项目包，见下） |
 | `SHARED_LIBRARIES` | **共享库**：多个项目复用的通用件，不属于框架 | `dnsrank` | 否 |
-| `EXTERNAL_PROJECTS` | **独立仓库**：有自己的 `.git` 与远端，本仓库不跟踪 | `hiwara-endpoints` | 否 |
+| `EXTERNAL_PROJECTS` | **独立仓库**：有自己的 `.git` 与远端，本仓库不跟踪 | `hiwara-endpoints` `asmr_player` `nightread` | 否 |
 | `INFRA_DIRS` | **基础设施**：框架包本身、测试、脚本、文档、示例、个人数据、自带动态库、临时目录 | 见 `sites.py` | 部分 |
 
 `SKIP_DIRS` 是另一种东西：`__pycache__`、`node_modules`、`venv`、`dist` 这类**构建产物**，
@@ -83,7 +83,8 @@
 | `uses_methods` | **它消费哪几站的方法**，填 `SITES` 里的 `name`；必须有内容 |
 
 `uses_methods` 不是注解，是登记的一部分：它说明这个 App 到底把哪一站的结论搬进去了。
-目前三条分别是 `hiwara → iwara`、`asmr_player → asmr_one`、`nightread → pixiv`。
+目前一条是 `hiwara → iwara`。原先的 `asmr_player → asmr_one`、`nightread → pixiv` 随两个
+客户端拆成独立仓库一起搬走（它们的 `README.md` 里写着消费了哪几站的结论）。
 
 **软件子项目有自己的项目包**，与分享包是两回事：分享包面向「整个文件夹拷过去就能跑接口」，
 项目包面向「按四标准能重新编译出这个版本的安装包」（可复现构建 / 版本可追溯 / 内容最小 /
@@ -139,17 +140,14 @@
 
 这三条都是从真实踩坑里总结的，顺序别换：
 
-1. **它有没有密钥？** 签名私钥与密码文件一律不入库。现有的四处都在 `.gitignore` 里：
-   `hiwara/src-tauri/gen/android/android.keystore`、`hiwara/src-tauri/gen/android/keystore.properties`、
-   `nightread/nightread-release.jks`、`nightread/keystore.properties`。
-2. **它是不是生成物？** 预编译库、构建缓存、构建日志都不入。四个例子：
+1. **它有没有密钥？** 签名私钥与密码文件一律不入库。现有两处都在 `.gitignore` 里：
+   `hiwara/src-tauri/gen/android/android.keystore`、`hiwara/src-tauri/gen/android/keystore.properties`
+   （两个 Android 客户端的 `*.jks` / `keystore.properties` 现在归各自的仓库管）。
+2. **它是不是生成物？** 预编译库、构建缓存、构建日志都不入。两个例子：
    - `hiwara/edit/`（55 个 `.ai` / `.psd`，56.7 MB）：与上游逐字节一致、补丁不涉及、代码不引用；
-   - `asmr_player/app/src/main/cpp/libs/`（`libcrypto.a` 31 MB + `libssl.a` 11 MB）：照 README 重编；
-   - `nightread/app/src/main/jniLibs/`（三个 `.so` 共 7.9 MB）：`libssl`/`libcrypto` 与
-     `openssl-libs/android-arm64/` 逐字节相同，`libnovelcrypto.so` 用 README 里那条 clang 命令重编；
-   - 构建日志与 `app/.cxx/`、`build/`、`.gradle/`：`asmr_player/*.log`、`asmr_player/app/.cxx/` 等。
-3. **它是不是别人的东西？** 有自己 `.git` 与远端的仓库不并进来（`hiwara-endpoints/`），
-   源包 zip 之类能重取的也不留（`夜读Pixiv_*_src.zip`）。
+   - 构建日志与 `target/`、`build/`、`.gradle/`：`hiwara/*.log` 等。
+3. **它是不是别人的东西？** 有自己 `.git` 与远端的仓库不并进来（`hiwara-endpoints/`、
+   `asmr_player/`、`nightread/`）。
 
 **二进制文件要显式钉住。** Git 只按「前 8000 字节里有没有 NUL」猜文本：`hiwara/edit/*.ai`
 首个 NUL 在 44849 字节处，`logo_1.0.ai` 与 `logo-circle_1.0.ai` 前 8000 字节干脆没有 NUL ——

@@ -350,43 +350,6 @@ SOFTWARE_PROJECTS = (
         # 浏览器 TLS 指纹、edge 主机快照（由 hiwara-endpoints 定时生成）。
         uses_methods=("iwara",),
     ),
-    SoftwareProjectInfo(
-        name="asmr_player",
-        title="ASMR 播放器（Android 客户端）",
-        summary=(
-            "asmr.one 的原生安卓客户端（Kotlin + Compose + Media3 + Room）。接口层内置："
-            "BoringSSL 静态链进 asmr_ech.c 做 TLS 1.3 + ECH，钉 Cloudflare anycast IP，"
-            "DoH 动态种子（6 小时缓存），失败换节点；接口 JSON、封面、音频、离线下载"
-            "共用 127.0.0.1 上的一条本地回环隧道。"
-        ),
-        build_script="asmr_player/gradlew",
-        doc="asmr_player/README.md",
-        # 它把 asmr_one 那一站验证过的四件事搬进了 App：ECH 是必需项（不带 ECH
-        # 一律握手失败）、借道别的 Cloudflare anycast 种子、裸 TCP 探可达再换 IP、
-        # 媒体字节在另一台主机（raw.kiko-play-niptan.one）所以要单独钉。
-        uses_methods=("asmr_one",),
-    ),
-    SoftwareProjectInfo(
-        name="nightread",
-        title="夜读 Pixiv（Android 客户端）",
-        summary=(
-            "Pixiv 小说的原生安卓客户端（Kotlin + Compose + NanoHTTPD）。连接层内置三条"
-            "通道并让它们赛跑：OkHttp 直连、原生 libnovelcrypto.so 经 JNI 驱动 OpenSSL 4.0"
-            "（DoH 查 A 记录与 type=65 的 ECH 配置、只协商 TLS 1.3、SSL_set1_ech_config_list"
-            "下发 ECH、候选地址按「CF 边缘 → 内置 IP 池 → DoH 结果」排序逐个试）、以及"
-            "应用自己拉起的本地 8765 内置接口；图片统一走 127.0.0.1 代理并只放行 pximg.net。"
-        ),
-        # 源码包里没有 gradle wrapper，这里补了一份（gradle 8.14.3，与 README 要求的
-        # 版本一致），所以构建入口就是标准的 ./gradlew。原生层的重编命令写在
-        # nightread/README.md 的「构建」一节（native/CMakeLists.txt 默认不接入构建，
-        # 因为仓库同时带着预编译的 libnovelcrypto.so）。
-        build_script="nightread/gradlew",
-        doc="nightread/README.md",
-        # 它把 pixiv 那一站验证过的方法搬进了 App：DoH 拿 ECH 配置 + 固定 IP 池、
-        # 只协商 TLS 1.3、ECH 下发失败（错误码 3）就作废配置重取、直连与「内置
-        # 接口」并发赛跑取先成功者。
-        uses_methods=("pixiv",),
-    ),
 )
 
 SOFTWARE_PROJECTS_BY_NAME = {item.name: item for item in SOFTWARE_PROJECTS}
@@ -424,6 +387,29 @@ EXTERNAL_PROJECTS = (
         ),
         upstream="https://github.com/H-60656/hiwara-endpoints",
         consumed_by="hiwara",
+    ),
+    # 下面两个原来是本仓库的 software project（目录直接跟踪在这里），现在拆成
+    # 各自独立的公开仓库：源码、预编译 BoringSSL / jniLibs、构建产物与签名材料
+    # 都归它们自己管，本仓库只留登记。
+    ExternalProjectInfo(
+        name="asmr_player",
+        title="asmr_player（ASMR 播放器，Android 客户端）",
+        summary=(
+            "asmr.one 的原生安卓客户端（Kotlin + Compose + Media3 + Room）：BoringSSL "
+            "静态链进 asmr_ech.c 做 TLS 1.3 + ECH、钉 Cloudflare anycast IP、DoH 动态"
+            "种子，接口与媒体共用 127.0.0.1 上的一条本地回环隧道。"
+        ),
+        upstream="https://github.com/H-60656/asmr_player",
+    ),
+    ExternalProjectInfo(
+        name="nightread",
+        title="nightread（夜读 Pixiv，Android 客户端）",
+        summary=(
+            "Pixiv 小说的原生安卓客户端（Kotlin + Compose + NanoHTTPD）：OkHttp 直连、"
+            "原生 libnovelcrypto.so 经 JNI 驱动 OpenSSL 4.0（DoH + ECH）、本地 8765 内置"
+            "接口三条通道赛跑，图片只放行 pximg.net。"
+        ),
+        upstream="https://github.com/H-60656/nightread",
     ),
 )
 

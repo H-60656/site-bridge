@@ -91,10 +91,10 @@ EXCLUDED_DIR_NAMES_ANY_DEPTH = frozenset(
 # 第二组：``target`` / ``build`` / ``data`` 都是普通英文单词，Java 包名里到处都是。
 # 只在**项目根往下两三层内**才算排除。
 #
-# 为什么必须有深度限制 —— 这是踩过的坑：``data`` 原先全层级匹配，把
-# ``com/asmr/player/data/**`` 的 55 个真实源文件（Room 实体、Repository、翻译引擎）
-# 和 ``com/nightread/pixiv/data/**`` 的 14 个一起排掉了，整个 data 层从包里消失，
-# 而四标准断言照样「通过」（断言只查构建入口与锁文件在不在，查不出少了一个包目录）。
+# 为什么必须有深度限制 —— 这是踩过的坑：``data`` 原先全层级匹配，把客户端
+# ``com/.../data/**`` 里的真实源文件（Room 实体、Repository、翻译引擎）排掉了，
+# 整个 data 层从包里消失，而四标准断言照样「通过」（断言只查构建入口与锁文件在
+# 不在，查不出少了一个包目录）。
 # 构建产物永远贴着构建文件放（``app/build``、``src-tauri/target``），不会深埋在
 # 源码树里，所以限定深度是安全的。
 EXCLUDED_DIR_NAMES_SHALLOW = frozenset({"target", "build", "data"})
@@ -129,17 +129,15 @@ MAX_FILE_BYTES = 8 * 1024 * 1024        # 单文件 8 MB
 MAX_TOTAL_BYTES = 32 * 1024 * 1024      # 整包解压后 32 MB
 
 # 单文件超限但**确实必须随包走**的内容（照抄 make_share_packages 的思路：例外要
-# 写明为什么，而不是把上限调大到失去意义）。
-LARGE_FILE_ALLOWANCES = {
-    # 5.00 MB 的翻译引擎 wasm：asmr_player 的翻译功能要在离线时能用，
-    # README 里也没给重编步骤（上游只发布这个产物），重下不现实。
-    "asmr_player/app/src/main/assets/bergamot/worker/bergamot-translator-worker.wasm",
-}
+# 写明为什么，而不是把上限调大到失去意义）。目前为空：唯一登记过的例外是
+# asmr_player 的翻译引擎 wasm，项目已拆成独立仓库（H-60656/asmr_player），
+# 它的体积豁免跟着笔记一起搬走了。
+LARGE_FILE_ALLOWANCES = {}
 
 # 标准 4 的内容扫描：只认**凭据形态**，不扫 ``SECRET = "..."`` 这类常量。
-# 依据：实测扫到 ``nightread/app/src/main/java/com/nightread/pixiv/net/PixivCrypto.kt``
-# 里的 ``SECRET = "lsACyCD94..."`` —— 那是 Pixiv 网页端的公开常量，任何第三方客户端
-# 都得用它，属于误报。凭据形态（私钥块 / 云厂商 key）才是真信号。
+# 依据：实测在客户端源码里扫到过 ``SECRET = "lsACyCD94..."`` —— 那是网页端的公开
+# 常量，任何第三方客户端都得用它，属于误报。凭据形态（私钥块 / 云厂商 key）才是
+# 真信号。
 SECRET_PATTERNS = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "私钥块"),
     (re.compile(r"AKIA[0-9A-Z]{16}"), "AWS Access Key"),
@@ -230,87 +228,6 @@ NOTES = {
             "release/（107 MB，已打好的安装包）",
             "edit/（56.7 MB 设计稿，上游 shanmaomaoymmm/hiwara 里逐字节相同，要用自己 clone）",
             "android.keystore / keystore.properties（签名密钥，绝不随包）",
-        ),
-    ),
-    "asmr_player": ProjectNotes(
-        build_command="./gradlew assembleDebug",
-        toolchain=(
-            "JDK 17",
-            "Android SDK Platform 35 + Build-Tools 35.0.0",
-            "Android NDK 27.0.12077973（app/build.gradle.kts 里钉的版本）",
-            "CMake 3.22.1",
-            "Gradle 8.11.1（gradle wrapper 已钉，首次构建自动下载）",
-        ),
-        lock_files=(
-            "gradle/wrapper/gradle-wrapper.properties",
-            "gradle/wrapper/gradle-wrapper.jar",
-        ),
-        version_sources=("app/build.gradle.kts",),
-        required_files=(
-            "gradlew",
-            "gradlew.bat",
-            "settings.gradle.kts",
-            "build.gradle.kts",
-            "gradle.properties",
-            "app/build.gradle.kts",
-            "gradle/wrapper/gradle-wrapper.jar",
-            "gradle/wrapper/gradle-wrapper.properties",
-            "README.md",
-        ),
-        restore_steps=(
-            "local.properties：echo \"sdk.dir=$ANDROID_HOME\" > local.properties（逐机不同，未随包）",
-            "BoringSSL 静态库：app/src/main/cpp/libs/ 里的 libcrypto.a + libssl.a 要自己编，"
-            "步骤见 README.md「构建」一节（clone boringssl → cmake 用 NDK 工具链 → ninja ssl crypto）",
-            "Gradle 依赖：首次 assembleDebug 自动按 settings.gradle.kts 的 google()/mavenCentral() 拉取",
-        ),
-        absent=(
-            "app/src/main/cpp/libs/（41 MB 静态库，需按 README 重编 BoringSSL）",
-            "app/build/（186 MB Gradle 产物）",
-            ".gradle/（Gradle 缓存）",
-            "local.properties（sdk.dir 逐机不同）",
-        ),
-    ),
-    "nightread": ProjectNotes(
-        build_command="./gradlew assembleRelease",
-        toolchain=(
-            "JDK 21",
-            "Android SDK platform-36 + build-tools 35.0.0",
-            "Gradle 8.14.3（gradle wrapper 已钉）",
-            "Android NDK r27c（只有重编原生层时才需要）",
-        ),
-        lock_files=(
-            "gradle/wrapper/gradle-wrapper.properties",
-            "gradle/wrapper/gradle-wrapper.jar",
-        ),
-        version_sources=("app/build.gradle.kts",),
-        required_files=(
-            "gradlew",
-            "gradlew.bat",
-            "settings.gradle.kts",
-            "build.gradle.kts",
-            "gradle.properties",
-            "app/build.gradle.kts",
-            "gradle/wrapper/gradle-wrapper.jar",
-            "gradle/wrapper/gradle-wrapper.properties",
-            "native/novelcrypto.c",
-            "native/CMakeLists.txt",
-            "README.md",
-        ),
-        restore_steps=(
-            "三个 .so：app/src/main/jniLibs/arm64-v8a/ 里的 libssl.so + libcrypto.so 从仓库根 "
-            "openssl-libs/android-arm64/ 拷（同名文件逐字节相同），"
-            "libnovelcrypto.so 用 clang 重编 native/novelcrypto.c（命令见 README.md）",
-            "签名：keystore.properties 写 storeFile/storePassword/keyAlias/keyPassword 四项，"
-            "配套的 .jks 自己生成。注意 README 的提醒：早期源码包里的签名口令外泄过，"
-            "不要拿它当可信更新签名",
-            "local.properties：echo \"sdk.dir=$ANDROID_HOME\" > local.properties",
-        ),
-        absent=(
-            "app/src/main/jniLibs/（7.5 MB 预编译 .so，需从 openssl-libs/ 拷 + 重编）",
-            "app/build/（176 MB Gradle 产物）",
-            ".gradle/",
-            "keystore.properties / nightread-release.jks（签名，绝不随包）",
-            "夜读Pixiv_*_src.zip（旧源码包，内容是这些的子集）",
         ),
     ),
 }

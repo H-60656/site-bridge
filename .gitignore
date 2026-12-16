@@ -64,52 +64,14 @@ hiwara/*.log
 # 不必让 git 历史永久背着这 57 MB。
 hiwara/edit/
 
-# asmr_player/ 是 asmr.one 的 Android 客户端子项目（源码入库，重物不入库）。
-# 下面这两个是**预编译的 BoringSSL 静态库**：libcrypto.a 31 MB + libssl.a 11 MB，
-# 占这个子项目全部体积的 93%。它们是 arm64-v8a 专用的构建产物，任何一台装了
-# NDK 27 + Go 的机器都能照 asmr_player/README.md 第四节的命令重编出来，
-# 不必让 git 历史永久背着这 41 MB。
-asmr_player/app/src/main/cpp/libs/
-
-# 安卓构建产物与本机私有配置（gradle 生成物、SDK 路径、IDE 状态）。
-asmr_player/build/
-asmr_player/app/build/
-asmr_player/app/.cxx/
-asmr_player/.gradle/
-asmr_player/local.properties
-asmr_player/.idea/
-asmr_player/*.iml
-asmr_player/.kotlin/
-
-# 构建 / lint 日志。asmr_player 的源码包是连本机构建记录一起打包的（v3.5.15
-# 那一版根目录有 69 个 *.log，合计 9.3 MB），只有体积没有信息，一律不入库。
-asmr_player/*.log
-
-# nightread/ 是 Pixiv 小说阅读器的 Android 客户端子项目（源码入库，重物与密钥不入库）。
-# jniLibs 里三个预编译 .so 共 7.9 MB：libssl.so / libcrypto.so 与 openssl-libs/android-arm64/
-# 里的同名文件逐字节相同（拷过来即可），libnovelcrypto.so 是 native/novelcrypto.c 的编译产物
-# （nightread/README.md 里有一条 clang 命令一行重编）。都不必让 git 历史背着。
-nightread/app/src/main/jniLibs/
-
-# 签名材料：nightread-release.jks 是发布用的私钥，keystore.properties 里是它的密码。
-# 这两样**绝不能入库**（hiwara 的 android.keystore / keystore.properties 同理）。
-nightread/nightread-release.jks
-nightread/keystore.properties
-
-# 安卓构建产物与本机私有配置。
-nightread/build/
-nightread/app/build/
-nightread/app/.cxx/
-nightread/.gradle/
-nightread/.kotlin/
-nightread/local.properties
-nightread/.idea/
-nightread/*.iml
-nightread/*.log
-
-# 源包：nightread/ 就是从这个 zip 解出来的（照着它解开即可复现目录），
-# 内容与目录里的源码重复，不入库。
-夜读Pixiv_*_src.zip
+# asmr_player/ 与 nightread/ 是**独立的公开仓库**，各有自己的 .git 与远端，
+# 本仓库不再跟踪它们（理由与 hiwara-endpoints/ 相同：不搞半吊子 submodule）。
+#   asmr_player → H-60656/asmr_player（ASMR.one 安卓客户端）
+#   nightread   → H-60656/nightread（Pixiv 小说安卓客户端）
+# 它们的源码、预编译 BoringSSL 静态库 / jniLibs、构建产物与签名材料都在自己
+# 的仓库里管，下面这些规则不再需要。
+asmr_player/
+nightread/
 
 # hiwara-endpoints/ 是独立的公开仓库（GitHub Actions 每小时采集 iwara 边缘主机的
 # DNS 快照）。它有自己的 .git 与远端（H-60656/hiwara-endpoints），不该作为
