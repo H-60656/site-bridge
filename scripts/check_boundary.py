@@ -47,6 +47,11 @@ from sites import (
     dir_owners,
 )
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 # 本仓库顶层可见的包/模块名，其余顶层 import 一律当作第三方库放过。
 LOCAL_NAMES = {p.stem for p in PROJECT_ROOT.glob("*.py")} | {
     p.name for p in PROJECT_ROOT.iterdir() if p.is_dir() and (p / "__init__.py").exists()

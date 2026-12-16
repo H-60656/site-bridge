@@ -43,6 +43,11 @@ jobs:
           - { os: ubuntu-latest, python-version: "3.13" }
           - { os: windows-latest, python-version: "3.13" }
 
+    env:
+      # Windows 控制台默认 cp1252，脚本和用例都在打中文，统一按 UTF-8 走。
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+
     steps:
       - uses: actions/checkout@v4
 
