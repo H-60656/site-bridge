@@ -50,6 +50,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import NoReturn
 
 HERE = Path(__file__).resolve().parent
 PROJECT_ROOT = HERE.parent
@@ -93,7 +94,7 @@ def step(title: str) -> None:
     print(f"\n=== {title} ===")
 
 
-def fail(message: str) -> "NoReturn":  # type: ignore[name-defined]
+def fail(message: str) -> NoReturn:
     print(f"\n[FAIL] {message}", file=sys.stderr)
     raise SystemExit(1)
 
