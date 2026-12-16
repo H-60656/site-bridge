@@ -1,9 +1,9 @@
 # Site Bridge 自身的静态与结构检查。
 #
-# 只做三件不需要外部网络、不需要站点凭据的事（就是 README「开发自检」里
-# 让人手敲的那三条）：边界检查、单元测试、分享包结构自检。
+# 只做四件不需要外部网络、不需要站点凭据的事（就是 README「开发自检」里
+# 让人手敲的那几条）：边界检查、单元测试、分享包结构自检、软件项目包验收。
 #
-# 为什么就这三件：
+# 为什么就这四件：
 #   * 边界检查（check_boundary.py）是「整理」这件事的判据 —— 框架不许认识
 #     站点、站点互不依赖、路由不许串台、根目录每个目录都得有归属。这四条
 #     一旦破了，整理就白做了，所以必须每次提交都验。
@@ -12,6 +12,10 @@
 #     整块 skip 绕不过这一步。它有现成的 manylinux wheel，装它只多几秒。
 #   * 打包自检（make_share_packages.py --check）验的是「分享包里的目录结构与
 #     手册齐不齐」，是纯文件系统操作，不生成 zip。
+#   * 软件项目包验收（make_project_packages.py --check）验的是 SOFTWARE_PROJECTS
+#     里每个软件子项目还满足那四条标准（可复现构建 / 版本可追溯 / 内容最小 /
+#     无敏感信息）。它读 git ls-files 与几个版本文件，同样不写 zip、不联网；
+#     一旦有人把 keystore 提进仓库、或者改了版本号忘了同步，这里就会红。
 #
 # 不跑 hiwara 的检查：那套在 hiwara-static-checks.yml 里单独跑（只跑得起
 # eslint + vue-tsc，理由写在该文件头部与 hiwara/doc/TASKS.md）。
@@ -72,6 +76,9 @@ jobs:
 
       - name: 分享包结构自检
         run: python scripts/make_share_packages.py --check
+
+      - name: 软件项目包验收
+        run: python scripts/make_project_packages.py --check
 
       - name: 单元测试
         run: python -m unittest discover -s tests -v
