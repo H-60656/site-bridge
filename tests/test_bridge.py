@@ -14,6 +14,7 @@ import socket
 import stat
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 import unittest
@@ -2878,7 +2879,9 @@ class PlatformDirsTestCase(unittest.TestCase):
                 os.environ.pop(key, None)
             if env:
                 os.environ.update(env)
-            with patch.object(Path, "is_dir", lambda self: True):
+            with patch.object(Path, "is_dir", lambda self: True), patch.object(
+                sysconfig, "get_config_var", return_value=None
+            ):
                 dirs = [str(d) for d in ech_client._candidate_dirs()]
         finally:
             sys.platform = real_sp
@@ -2947,6 +2950,7 @@ class PlatformDirsTestCase(unittest.TestCase):
         self.assertNotIn("linux-gnu", dirs)
         self.assertIn("/usr/local/lib", dirs)
 
+    @unittest.skipUnless(sys.platform == "win32", "win32 路径解析要在 Windows 上跑")
     def test_windows_dirs_unchanged(self):
         dirs = self._dirs_for("win32", "AMD64")
         self.assertIn("OpenSSL-Win64", dirs)
