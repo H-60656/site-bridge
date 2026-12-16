@@ -563,16 +563,17 @@ site-bridge/
 │   ├── hiwara-fold-in.md               把 hiwara/ 纳入整理的记录与后续清单（已入库，CI 三项待补）
 │   ├── nightread-fold-in.md            把 nightread/ 纳入整理的记录（已入库，静态审查修掉的缺陷清单）
 │   └── aegis/plans/                    实施计划正文（站点抽象、HTTP Range 断点续传、dnsrank 等）
-├── tests/                              单元测试（1148 项：框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 46 + 结构 22 + dnsrank 81）
+├── tests/                              单元测试（1178 项：框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 46 + 软件包 30 + 结构 22 + dnsrank 81）
 ├── openssl-libs/                       项目自带的 OpenSSL 4.x 动态库（按 平台-架构 分目录，供 ECH 模式优先加载）
 │   ├── win32-amd64/    Windows 版（4.0.2）
 │   └── android-arm64/  安卓 / Termux 版（4.0.3）
 ├── examples/                           调用示例（client.py：SiteBridge 通用层 + PixivBridge；curl.sh：按 SITE 分段）
-├── .github/workflows/                  CI：bridge-checks.yml（边界 + 单测 + 打包自检）、hiwara-static-checks.yml（hiwara 的 eslint + vue-tsc）
+├── .github/workflows/                  CI：bridge-checks.yml（边界 + 单测 + 打包自检 + 软件包验收）、hiwara-static-checks.yml（hiwara 的 eslint + vue-tsc）
 └── scripts/                            自检与打包脚本
     ├── sites.py             构建侧的登记表（唯一事实来源：验证载体 / 扩展 / 软件子项目 / 共享库 / 独立仓库 / 根目录归属）
     ├── check_boundary.py    整理自检（依赖方向 + 出入口布局 + 路由差集 + 注册表↔运行时 + 根目录归属 + 方法卡）
-    └── make_share_packages.py  一键生成九个分享包（接口包 / 扩展包 / 组合包）
+    ├── make_share_packages.py  一键生成九个分享包（接口包 / 扩展包 / 组合包）
+    └── make_project_packages.py 一键生成软件子项目源码包（hiwara / asmr_player / nightread，按四标准验收）
 ```
 
 ## 配置（环境变量 / .env）
@@ -1168,12 +1169,13 @@ curl -s -o sample.jpg "http://127.0.0.1:8765/img/c/250x250_80_a2/img-master/img/
 ## 开发自检（测试与边界检查）
 
 ```bash
-python -m unittest discover -s tests       # 1148 项应全绿（框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 46 + 结构 22 + dnsrank 81）
+python -m unittest discover -s tests       # 1178 项应全绿（框架与站点 352 + iwara 213 + asmr_one 147 + ehviewer 189 + github 98 + 打包 46 + 软件包 30 + 结构 22 + dnsrank 81）
 python scripts/check_boundary.py           # 拆分边界自检
 python scripts/make_share_packages.py --check   # 分享包内容自检（不写 zip）
+python scripts/make_project_packages.py --check # 软件子项目包验收（不写 zip）
 ```
 
-这三条也在 CI 里跑（[`.github/workflows/bridge-checks.yml`](.github/workflows/bridge-checks.yml)，Python 3.12 / 3.13 两档；没装 `curl_cffi` 时 iwara / asmr_one / ehviewer 那几片会整块 skip，与本地新克隆的状态一致）。
+这四条也在 CI 里跑（[`.github/workflows/bridge-checks.yml`](.github/workflows/bridge-checks.yml)，三格矩阵：ubuntu 3.12 / ubuntu 3.13 / windows 3.13；站点依赖含 `curl_cffi` 一起装，所以 iwara / asmr_one / ehviewer 那几片不会被整块 skip。Windows 那格是为了让 win32 路径解析这类平台相关用例真跑起来）。
 
 `scripts/check_boundary.py` 做六件事：用 AST 扫依赖方向与出入口布局，核对根目录归属与方法层，再实际建一次应用对比路由，拿构建侧登记表与运行时对账。
 
@@ -1223,6 +1225,36 @@ python scripts/make_share_packages.py --check    # 只自检内容、不写 zip
 
 > `dist/` 已在 `.gitignore` / `.dockerignore` 里，不入库——需要分享包时现做一份。**扩展包不能单独启动**：它根本没有 `run.py`（只有 `extension.py`），只提供路由与页面，必须拷进对应接口项目、由 `SITE_BRIDGE_EXTENSIONS` 启用。
 
+### 软件子项目的项目包
+
+分享包面向「跑接口服务」，项目包面向「编译出这个版本的安装包」。`SOFTWARE_PROJECTS` 里登记的每个软件子项目各有一份：
+
+```bash
+python scripts/make_project_packages.py            # 三个包全做，写进 dist/
+python scripts/make_project_packages.py --list     # 只列有哪些包
+python scripts/make_project_packages.py nightread  # 只做一个（按名字）
+python scripts/make_project_packages.py --check    # 只验收四标准、不写 zip
+```
+
+| key | 压缩包 | 内容 |
+| --- | --- | --- |
+| `hiwara` | `hiwara-0.3.7-src.zip` | Tauri 客户端全部源码（Vue + Rust + 两个 tauri 插件 + 完整 Android 工程） |
+| `asmr_player` | `asmr_player-3.5.59-src.zip` | Kotlin / Compose 客户端源码（不含 41 MB 的 BoringSSL 静态库） |
+| `nightread` | `nightread-1.0.93-src.zip` | Kotlin / Compose 客户端源码（不含 7.5 MB 预编译 `.so` 与签名） |
+
+**四条标准，每条都是脚本里的可执行断言**（不是写在文档里的口号）：
+
+1. **能复现构建** —— 包里必须有登记在 `sites.py` 的构建入口（`build_android.ps1` / `gradlew`）、全部版本锁文件（`package-lock.json`、`Cargo.lock`、`gradle-wrapper.properties`）、以及三处版本权威文件。工具链要求写进 `PACKAGE.json` 的 `toolchain` 与 `BUILD.md`（Gradle 版本、AGP、Kotlin、NDK、JDK 都是从构建文件现场解析的，不手写）。
+2. **版本可追溯** —— 版本号从 `package.json` / `tauri.conf.json` / `Cargo.toml` / `app/build.gradle.kts` 现场解析，几个来源不一致就报错；`PACKAGE.json` 记下打包时的完整 commit、分支与未提交改动清单，锁文件带 sha256。
+3. **内容最小** —— 只带 `git ls-files` 认定的入库文件（工作区里 7549 MB 的 hiwara 只出 14 MB），构建产物 / 依赖缓存 / 工具目录一律排除。三个包都不含 node_modules、target、build、.gradle，也不含那个 5 MB 之外无例外的重物。
+4. **无敏感信息** —— 路径黑名单（`*.keystore` / `*.jks` / `keystore.properties` / `local.properties` / `*.log`）+ 内容特征扫描（私钥块、云服务凭据、签名口令字面量），写 zip 之后再回读一遍独立校验。`keystore.properties.example` 是要随包走的模板，不在黑名单里。
+
+每份包内都有 `PACKAGE.json`（机器读）与 `BUILD.md`（人读）：前者是版本、来源、工具链、锁文件哈希、排除项的结构化清单，后者把「补回什么、怎么补、为什么这几样不随包走」写成步骤 —— 比如 asmr_player 的 BoringSSL 要从源码重编、nightread 的两个 `.so` 可以从仓库根的 `openssl-libs/android-arm64/` 直接拷。
+
+> 重物不进包是有意的：静态库和预编译产物都能从源码重建，塞进包里只是让包变大 40 MB 还说不清它是谁编的。`PACKAGE.json` 的 `absent` 字段逐个列出「没带的东西 + 怎么补」，`restore` 给出可执行步骤。
+
+添加一个新的软件子项目时，需要三处一起改：`scripts/sites.py` 的 `SOFTWARE_PROJECTS` 加一条、本脚本的 `NOTES` 补一份构建清单（构建命令、工具链、锁文件、重物补回步骤）、必要时在 `LARGE_FILE_ALLOWANCES` 登记确实无法重建的大文件。`validate_all()` 会检查这两者是否一一对应，漏了会直接报错而不是安静地少打一个包。
+
 ### 该拷什么、不该拷什么
 
 | 内容 | 建议 | 原因 |
@@ -1242,7 +1274,7 @@ python scripts/make_share_packages.py --check    # 只自检内容、不写 zip
 | `.venv/`、`venv/` | **不要拷** | 虚拟环境里写死了源机器的绝对路径，拷过去必坏；目标机器上重新 `python -m venv .venv`（或干脆不用 venv） |
 | `__pycache__/`、`*.pyc` | **不要拷** | 与 Python 版本绑定，没有意义 |
 | `tests/`、`scripts/`、`examples/` | 可选 | 只是测试、自检脚本与调用示例 |
-| `hiwara/`、`asmr_player/`、`nightread/` | **不要拷** | 三个软件子项目（Android 客户端），跟接口服务无关；它们各自有一份 README 说怎么构建 |
+| `hiwara/`、`asmr_player/`、`nightread/` | **不要拷** | 三个软件子项目（Android 客户端），跟接口服务无关；它们各自有一份源码包，见下面「软件子项目的项目包」一节 |
 
 一键打包（排除不该带的东西）：
 

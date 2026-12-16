@@ -26,7 +26,7 @@
 | --- | --- | --- | --- |
 | `SITES` | **验证载体**：有 `run.py`、能被框架启动、自带路由的接口项目 | `pixiv` `iwara` `asmr_one` `ehviewer` `github` | 是（各自一个包） |
 | `EXTENSIONS` | **扩展**：挂在某个站点上、没有自己的 `run.py` | `novel`（宿 pixiv）、`iwara_web`（宿 iwara） | 是（各自一个包） |
-| `SOFTWARE_PROJECTS` | **软件子项目**：把方法做成给人用的软件，不 import 框架 | `hiwara` `asmr_player` `nightread` | 否 |
+| `SOFTWARE_PROJECTS` | **软件子项目**：把方法做成给人用的软件，不 import 框架 | `hiwara` `asmr_player` `nightread` | 否（另有软件项目包，见下） |
 | `SHARED_LIBRARIES` | **共享库**：多个项目复用的通用件，不属于框架 | `dnsrank` | 否 |
 | `EXTERNAL_PROJECTS` | **独立仓库**：有自己的 `.git` 与远端，本仓库不跟踪 | `hiwara-endpoints` | 否 |
 | `INFRA_DIRS` | **基础设施**：框架包本身、测试、脚本、文档、示例、个人数据、自带动态库、临时目录 | 见 `sites.py` | 部分 |
@@ -85,6 +85,13 @@
 `uses_methods` 不是注解，是登记的一部分：它说明这个 App 到底把哪一站的结论搬进去了。
 目前三条分别是 `hiwara → iwara`、`asmr_player → asmr_one`、`nightread → pixiv`。
 
+**软件子项目有自己的项目包**，与分享包是两回事：分享包面向「整个文件夹拷过去就能跑接口」，
+项目包面向「按四标准能重新编译出这个版本的安装包」（可复现构建 / 版本可追溯 / 内容最小 /
+无敏感信息），由 `scripts/make_project_packages.py` 生成、`make_project_packages.py --check`
+在 CI 里验收。往 `SOFTWARE_PROJECTS` 加一条之后，还要在这个脚本的 `NOTES` 里补一份构建清单
+（构建命令、工具链要求、锁文件、重物补回步骤）；`validate_all()` 会核对两处是否一一对应，
+漏了会直接报错而不是安静地少打一个包。
+
 ### `SHARED_LIBRARIES` —— 一条 `SharedLibraryInfo`
 
 | 字段 | 含义 |
@@ -125,7 +132,8 @@
    `uses_methods` 写了不存在的站点、扩展的路由差集对不上……）。
 4. **决定哪些文件不入库**（见下一节），写进 `.gitignore` 并把理由写成注释。
 
-登记完不等于「纳入整理」完成：要不要挂 CI、要不要写方法卡、要不要进分享包，各自另有判断。
+登记完不等于「纳入整理」完成：要不要挂 CI、要不要写方法卡、要不要进分享包、要不要做项目包，各自另有判断。
+`SOFTWARE_PROJECTS` 那类的「项目包」判断见上一节末尾。
 
 ## 入库之前先问三件事
 
@@ -159,6 +167,8 @@
 | 登记的 `sync_script` / `build_script` / `doc` 路径不存在（目录在时） | **查** | 目录在就说明这是完整检出，路径写错要立刻暴露 |
 | 站点没有 `method_doc`、卡不在盘上 | **查** | 方法层是交付物，断一头就是断这条链 |
 | 卡存在但没有软件子项目在用它 | **不查** | 卡片可以暂时没人消费 |
+| 软件子项目没有项目包构建清单（`NOTES` 缺条目） | **查** | 否则会安静地少打一个包（`make_project_packages.py --check`） |
+| 项目包里的版本号与权威文件不一致、或混进凭据 | **查** | 这是项目包四标准里的两条（同上脚本） |
 | `SKIP_DIRS` 与 `INFRA_DIRS` 重叠 | **查** | 重叠说明这个目录的身份说不清 |
 
 失败时的文案都写得比较长，因为目标是「看见就知道该改哪个文件」：
