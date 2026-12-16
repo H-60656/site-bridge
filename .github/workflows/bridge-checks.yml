@@ -7,10 +7,9 @@
 #   * 边界检查（check_boundary.py）是「整理」这件事的判据 —— 框架不许认识
 #     站点、站点互不依赖、路由不许串台、根目录每个目录都得有归属。这四条
 #     一旦破了，整理就白做了，所以必须每次提交都验。
-#   * 单元测试里绝大多数不联网（假凭据 + httpx MockTransport）。没装 curl_cffi
-#     时 iwara/asmr_one/ehviewer 那几片会整块 skip，CI 也不装它：它们是带编译
-#     产物的包，装上等于给每次 CI 加几分钟和一堆平台差异，而这三站的逻辑用
-#     mock 测的部分与 curl_cffi 无关。
+#   * curl_cffi 得在 CI 里装上：三个站点的 client 在模块顶层就 import 它，
+#     边界检查的路由探针要同时 import 五个站点，缺包会直接判失败 —— 用例
+#     整块 skip 绕不过这一步。它有现成的 manylinux wheel，装它只多几秒。
 #   * 打包自检（make_share_packages.py --check）验的是「分享包里的目录结构与
 #     手册齐不齐」，是纯文件系统操作，不生成 zip。
 #
@@ -52,6 +51,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+          python -m pip install -r iwara/requirements.txt -r asmr_one/requirements.txt -r ehviewer/requirements.txt
           python -m pip install "ruff>=0.14"
 
       - name: 静态检查
