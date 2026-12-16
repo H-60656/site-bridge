@@ -50,8 +50,8 @@
    `libnovelcrypto.so`（67 KB）是 `native/novelcrypto.c` 的编译产物，一条 clang 命令就能
    重编（命令在 `nightread/README.md` 的「构建」一节，`native/CMakeLists.txt` 是同一件事
    的 CMake 版本）。
-2. **签名材料不入库**：`nightread/keystore.properties` 里是 `storePassword=已脱敏` /
-   `keyPassword=已脱敏` / `keyAlias=nightread` **明文**，同目录还躺着
+2. **签名材料不入库**：`nightread/keystore.properties` 里是 `storePassword=<已脱敏>` /
+   `keyPassword=<已脱敏>` / `keyAlias=nightread` **明文**，同目录还躺着
    `nightread-release.jks`。这两样一旦入库，任何拿到仓库的人都能签出一个 Android 会当作
    「更新」接受的恶意 APK，而这个 App 里存着 pixiv 的 OAuth token。**那份 keystore 的口令
    已经随源码包外泄过，即便不解包也知道** —— 重新分发前必须换 key，README 里原本那句
