@@ -30,13 +30,18 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # 3.12 是 Dockerfile 的底座，3.13 是本机与 Termux 的日常版本。
         # 两个都要过：requirements-termux.txt 专门为 3.13 钉过 pydantic 1.x。
-        python-version: ["3.12", "3.13"]
+        # Windows 那格是必要的：平台相关用例（win32 路径解析）只有真在 Windows
+        # 上跑才有意义，Linux 上只能跳过。
+        include:
+          - { os: ubuntu-latest, python-version: "3.12" }
+          - { os: ubuntu-latest, python-version: "3.13" }
+          - { os: windows-latest, python-version: "3.13" }
 
     steps:
       - uses: actions/checkout@v4
