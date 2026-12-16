@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping
 
 from . import probes as probes_module
-from .model import Candidate, EmptyReason, Ranking, SourceReport, Verdict
-from .policy import DEFAULT_POLICY, Policy, resolve_proxy
+from .model import Candidate, EmptyReason, Ranking, Verdict
+from .policy import DEFAULT_POLICY, resolve_proxy
 from .sources import ClientPool, FetchContext, build_source_tasks
 from .state import State, utc_now_iso
 

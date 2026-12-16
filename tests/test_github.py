@@ -9,7 +9,6 @@
 """
 
 import asyncio
-import json
 import sys
 import time
 import unittest
@@ -18,9 +17,7 @@ from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
 
-from github import client as github_client
 from github.app import (
-    GITHUB_ERROR_TYPES,
     GITHUB_ROUTERS,
     GITHUB_STATE_KEYS,
     SITE,

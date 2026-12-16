@@ -198,7 +198,7 @@ def ensure_packages(names, requirements, project_root=None):
         _install_requirements(requirements, project_root)
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(
-            f"子项目依赖自动安装失败，本地离线包与所有镜像源均不可用。"
+            "子项目依赖自动安装失败，本地离线包与所有镜像源均不可用。"
             + MANUAL_HINT.format(python=sys.executable, req=requirements)
         ) from exc
     still_missing = [name for name in names if not _importable(name)]

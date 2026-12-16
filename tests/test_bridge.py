@@ -1,7 +1,6 @@
 """主项目与扩展机制的单元测试；iwara 的用例在 ``tests/test_iwara.py``。
 """
 
-import asyncio
 import base64
 import contextlib
 import errno
@@ -35,7 +34,6 @@ from pixiv.api import (
     novel_text_has_embeds,
 )
 from site_bridge.compat import dump_model
-from site_bridge.config import Settings
 from site_bridge.envcheck import (
     CheckResult,
     dependencies,
@@ -4393,7 +4391,6 @@ class UserConfigTestCase(unittest.TestCase):
         self.assertEqual(saved["library_dirs"], [os.path.expanduser("~/pixiv-books")])
 
     def test_invalid_values_raise_value_error(self):
-        config = UserConfig(self.config_file)
         cases = (
             {"library_dirs": "不是列表"},
             {"library_dirs": [str(i) for i in range(21)]},      # 超过 20 个

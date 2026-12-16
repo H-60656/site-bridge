@@ -163,7 +163,7 @@ def parse_galleries(body: str) -> list:
         link = _LINK_RE.search(fragment)
         if not link:
             continue
-        url, gid, token = link.group(1), link.group(2), link.group(3)
+        _, gid, token = link.group(1), link.group(2), link.group(3)
         title = ""
         glink = _GLINK_RE.search(fragment)
         if glink:

@@ -13,9 +13,7 @@ import httpx
 
 from site_bridge.rate_limit import RateLimiter
 
-from .config import Settings
 from .hoster import resolve, resolve_ech
-from .oauth import OAuthManager
 from . import ech_client, sni_client
 
 

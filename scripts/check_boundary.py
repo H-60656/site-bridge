@@ -28,7 +28,6 @@ import ast
 import json
 import subprocess
 import sys
-from pathlib import Path
 
 from sites import (
     ENTRY_POINTS,

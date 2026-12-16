@@ -5,7 +5,6 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .config import Settings
 from .hoster import resolve, resolve_ech
 from . import ech_client, sni_client
 

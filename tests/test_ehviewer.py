@@ -37,9 +37,7 @@ try:
     from ehviewer.app import eh_state_factory
     from ehviewer.client import (
         API_URL,
-        BASE_URL,
         EDGE_IPS,
-        MEDIA_HOST,
         PAGE_SIZE,
         EhAuthError,
         EhClient,
@@ -1591,8 +1589,8 @@ class EhRouteTestCase(unittest.TestCase):
     def test_gallery_page_must_be_positive(self):
         client = self._client()
 
-        self.assertEqual(client.get(f"/api/eh/gallery/1/aa?page=0").status_code, 422)
-        self.assertEqual(client.get(f"/api/eh/gallery/1/aa?page=-3").status_code, 422)
+        self.assertEqual(client.get("/api/eh/gallery/1/aa?page=0").status_code, 422)
+        self.assertEqual(client.get("/api/eh/gallery/1/aa?page=-3").status_code, 422)
         self.assertEqual(self.fake.calls, [])
 
     def test_images_indexes_the_page_links(self):

@@ -25,8 +25,6 @@ import io
 import itertools
 import json
 import os
-import shutil
-import socket
 import ssl
 import sys
 import unittest
@@ -42,7 +40,7 @@ _TEMP_COUNTER = itertools.count(1)
 #: 真网用例的开关。不进 CI：它依赖当天网络，红了不代表代码坏了。
 LIVE = os.environ.get("DNSRANK_LIVE") == "1"
 
-from dnsrank import model, policy as policy_module, probes, snapshot
+from dnsrank import probes, snapshot
 from dnsrank import cli as cli_module
 from dnsrank import sources as sources_module
 
@@ -52,7 +50,7 @@ import dnsrank.rank  # noqa: F401  仅为确保子模块已加载
 
 rank_module = sys.modules["dnsrank.rank"]
 from dnsrank.model import Candidate, EmptyReason, Ranking, SourceReport, Verdict
-from dnsrank.policy import DEFAULT_POLICY, Policy, load_policy, policy_from_mapping, resolve_proxy
+from dnsrank.policy import DEFAULT_POLICY, load_policy, policy_from_mapping, resolve_proxy
 from dnsrank.state import State, utc_now_iso
 
 
